@@ -28,7 +28,10 @@ public class SimplifyJobSource implements JobSource {
 		String json = restClient.get().uri(URL).retrieve().body(String.class);
 		List<Listing> listings = jsonMapper.readValue(json, new TypeReference<List<Listing>>() {
 		});
-		return listings.stream().map(SimplifyJobSource::toJob).toList();
+		return listings.stream()
+				.filter(listing -> listing.active() && listing.isVisible())
+				.map(SimplifyJobSource::toJob)
+				.toList();
 	}
 
 	private static Job toJob(Listing listing) {
@@ -63,6 +66,8 @@ public class SimplifyJobSource implements JobSource {
 			List<String> locations,
 			String sponsorship,
 			List<String> terms,
-			@JsonProperty("date_posted") long datePosted) {
+			@JsonProperty("date_posted") long datePosted,
+			boolean active,
+			@JsonProperty("is_visible") boolean isVisible) {
 	}
 }
