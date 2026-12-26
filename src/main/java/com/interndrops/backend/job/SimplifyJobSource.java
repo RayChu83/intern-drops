@@ -4,6 +4,10 @@ import java.time.Instant;
 import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import tools.jackson.core.type.TypeReference;
@@ -16,8 +20,12 @@ public class SimplifyJobSource implements JobSource {
 	private static final String URL =
 			"https://raw.githubusercontent.com/" + SOURCE + "/dev/.github/scripts/listings.json";
 
+	private static final Logger log = LoggerFactory.getLogger(SimplifyJobSource.class);
+
 	private final RestClient restClient = RestClient.create();
 	private final JsonMapper jsonMapper;
+
+	private String etag;
 
 	public SimplifyJobSource(JsonMapper jsonMapper) {
 		this.jsonMapper = jsonMapper;
@@ -25,13 +33,27 @@ public class SimplifyJobSource implements JobSource {
 
 	@Override
 	public List<Job> fetch() {
-		String json = restClient.get().uri(URL).retrieve().body(String.class);
-		List<Listing> listings = jsonMapper.readValue(json, new TypeReference<List<Listing>>() {
+		ResponseEntity<String> response = restClient.get()
+				.uri(URL)
+				.headers(headers -> {
+					if (etag != null) {
+						headers.setIfNoneMatch(etag);
+					}
+				})
+				.retrieve()
+				.toEntity(String.class);
+		log.info("{} answered {} with ETag {}", SOURCE, response.getStatusCode(), response.getHeaders().getETag());
+		if (response.getStatusCode().isSameCodeAs(HttpStatus.NOT_MODIFIED)) {
+			return List.of();
+		}
+		List<Listing> listings = jsonMapper.readValue(response.getBody(), new TypeReference<List<Listing>>() {
 		});
-		return listings.stream()
+		List<Job> jobs = listings.stream()
 				.filter(listing -> listing.active() && listing.isVisible())
 				.map(SimplifyJobSource::toJob)
 				.toList();
+		etag = response.getHeaders().getETag();
+		return jobs;
 	}
 
 	private static Job toJob(Listing listing) {
