@@ -2,6 +2,7 @@ package com.interndrops.backend.job;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.function.Consumer;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.slf4j.Logger;
@@ -32,7 +33,7 @@ public class SimplifyJobSource implements JobSource {
 	}
 
 	@Override
-	public List<Job> fetch() {
+	public void fetch(Consumer<List<Job>> save) {
 		ResponseEntity<String> response = restClient.get()
 				.uri(URL)
 				.headers(headers -> {
@@ -44,7 +45,7 @@ public class SimplifyJobSource implements JobSource {
 				.toEntity(String.class);
 		log.info("{} answered {} with ETag {}", SOURCE, response.getStatusCode(), response.getHeaders().getETag());
 		if (response.getStatusCode().isSameCodeAs(HttpStatus.NOT_MODIFIED)) {
-			return List.of();
+			return;
 		}
 		List<Listing> listings = jsonMapper.readValue(response.getBody(), new TypeReference<List<Listing>>() {
 		});
@@ -52,8 +53,8 @@ public class SimplifyJobSource implements JobSource {
 				.filter(listing -> listing.active() && listing.isVisible())
 				.map(SimplifyJobSource::toJob)
 				.toList();
+		save.accept(jobs);
 		etag = response.getHeaders().getETag();
-		return jobs;
 	}
 
 	private static Job toJob(Listing listing) {

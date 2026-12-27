@@ -1,0 +1,41 @@
+package com.interndrops.backend.job;
+
+import java.sql.Timestamp;
+import java.util.Arrays;
+import java.util.List;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+@Repository
+public class JobRepository {
+
+	private static final String INSERT = """
+			INSERT INTO jobs (apply_url, company, title, category, locations, sponsorship, terms, posted_at, source)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (apply_url) DO NOTHING
+			""";
+
+	private final JdbcTemplate jdbcTemplate;
+
+	public JobRepository(JdbcTemplate jdbcTemplate) {
+		this.jdbcTemplate = jdbcTemplate;
+	}
+
+	@Transactional
+	public int saveNew(List<Job> jobs) {
+		int[][] counts = jdbcTemplate.batchUpdate(INSERT, jobs, 500, (statement, job) -> {
+			statement.setString(1, job.applyUrl());
+			statement.setString(2, job.company());
+			statement.setString(3, job.title());
+			statement.setString(4, job.category().name());
+			statement.setArray(5, statement.getConnection().createArrayOf("text", job.locations().toArray()));
+			statement.setString(6, job.sponsorship());
+			statement.setArray(7, statement.getConnection().createArrayOf("text", job.terms().toArray()));
+			statement.setTimestamp(8, Timestamp.from(job.postedAt()));
+			statement.setString(9, job.source());
+		});
+		return Arrays.stream(counts).flatMapToInt(Arrays::stream).sum();
+	}
+}
