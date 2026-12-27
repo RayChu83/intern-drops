@@ -1,5 +1,6 @@
 package com.interndrops.backend.job;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.function.Consumer;
@@ -9,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import tools.jackson.core.type.TypeReference;
@@ -23,13 +25,17 @@ public class SimplifyJobSource implements JobSource {
 
 	private static final Logger log = LoggerFactory.getLogger(SimplifyJobSource.class);
 
-	private final RestClient restClient = RestClient.create();
+	private final RestClient restClient;
 	private final JsonMapper jsonMapper;
 
 	private String etag;
 
 	public SimplifyJobSource(JsonMapper jsonMapper) {
 		this.jsonMapper = jsonMapper;
+		// Checks share one scheduler thread, so a request that hangs would stop all later checks.
+		JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory();
+		requestFactory.setReadTimeout(Duration.ofMinutes(1));
+		this.restClient = RestClient.builder().requestFactory(requestFactory).build();
 	}
 
 	@Override

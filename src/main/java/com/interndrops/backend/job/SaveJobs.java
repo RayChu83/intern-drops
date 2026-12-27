@@ -1,10 +1,12 @@
 package com.interndrops.backend.job;
 
-import org.springframework.boot.CommandLineRunner;
+import java.util.concurrent.TimeUnit;
+
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 @Component
-public class SaveJobs implements CommandLineRunner {
+public class SaveJobs {
 
 	private final JobSource jobSource;
 	private final JobRepository jobRepository;
@@ -14,8 +16,8 @@ public class SaveJobs implements CommandLineRunner {
 		this.jobRepository = jobRepository;
 	}
 
-	@Override
-	public void run(String... args) {
+	@Scheduled(fixedDelay = 15, timeUnit = TimeUnit.MINUTES)
+	public void run() {
 		jobSource.fetch(jobs -> System.out.println("Saved " + jobRepository.saveNew(jobs) + " new jobs"));
 	}
 }
