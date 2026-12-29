@@ -13,12 +13,10 @@ public class JobEnricher {
 
 	private final EnrichmentRepository repository;
 	private final DescriptionScraper scraper;
-	private final CompanyBoardSearch boardSearch;
 
-	public JobEnricher(EnrichmentRepository repository, DescriptionScraper scraper, CompanyBoardSearch boardSearch) {
+	public JobEnricher(EnrichmentRepository repository, DescriptionScraper scraper) {
 		this.repository = repository;
 		this.scraper = scraper;
-		this.boardSearch = boardSearch;
 	}
 
 	/** Returning means the job is finished and its message can be deleted. Throwing means retry. */
@@ -29,23 +27,7 @@ public class JobEnricher {
 		if (job.enriched()) {
 			return;
 		}
-		Optional<String> description = Optional.empty();
-		TransientFailureException directFailure = null;
-		try {
-			description = scraper.scrape(job.applyUrl());
-		}
-		catch (TransientFailureException e) {
-			if (!lastAttempt) {
-				throw e;
-			}
-			directFailure = e;
-		}
-		if (description.isEmpty()) {
-			description = boardSearch.findPostingUrl(job).flatMap(scraper::scrape);
-		}
-		if (description.isEmpty() && directFailure != null) {
-			throw directFailure;
-		}
+		Optional<String> description = scraper.scrape(job.applyUrl());
 		if (repository.save(jobId, description.orElse(null))) {
 			log.info("Job {} finished {}", jobId, description.isPresent() ? "with a description" : "without one");
 		}

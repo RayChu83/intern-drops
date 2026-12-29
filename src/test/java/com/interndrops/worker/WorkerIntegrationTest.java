@@ -1,8 +1,6 @@
 package com.interndrops.worker;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -12,14 +10,12 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -33,7 +29,6 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -107,20 +102,11 @@ class WorkerIntegrationTest {
 		pages.stop(0);
 	}
 
-	// The real fallback would call public job boards.
-	@MockitoBean
-	CompanyBoardSearch boardSearch;
-
 	@Autowired
 	JdbcTemplate jdbc;
 
 	@Autowired
 	SqsClient sqs;
-
-	@BeforeEach
-	void noBoardMatch() {
-		when(boardSearch.findPostingUrl(any())).thenReturn(Optional.empty());
-	}
 
 	@Test
 	void savesTheDescriptionOnceAndEmptiesTheQueue() {
