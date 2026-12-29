@@ -32,20 +32,25 @@ On Linux, use `install --with-deps chromium` to also install the system librarie
 
 ### Re-run old jobs
 
-The worker skips jobs that have `enriched_at` set. To try the jobs without a description again:
+The worker skips jobs that have `enriched_at` set. A job that keeps failing ends up in the dead-letter queue with `enriched_at` empty and `failed_at` set to its last attempt. To try both the failed jobs and the jobs without a description again:
 
-1. Stop any older version of the worker and start this one. It adds the `description_source` column.
+1. Stop any older version of the worker and start this one. It adds the columns used below.
 2. Check how many jobs you are about to re-run:
 
    ```sql
-   SELECT count(*) FROM jobs WHERE enriched_at IS NOT NULL AND description IS NULL;
+   SELECT count(*) FROM jobs
+   WHERE (enriched_at IS NOT NULL AND description IS NULL)
+      OR (enriched_at IS NULL AND failed_at < now() - interval '1 day');
    ```
 
 3. Reset them:
 
    ```sql
-   UPDATE jobs SET enriched_at = NULL, description_source = NULL, queued_at = NULL
-   WHERE enriched_at IS NOT NULL AND description IS NULL;
+   UPDATE jobs SET enriched_at = NULL, description_source = NULL, queued_at = NULL, failed_at = NULL
+   WHERE (enriched_at IS NOT NULL AND description IS NULL)
+      OR (enriched_at IS NULL AND failed_at < now() - interval '1 day');
    ```
+
+   Retries are at most an hour apart, so a job whose last attempt was over a day ago has been given up on.
 
 The back-end sends every job without a `queued_at` to the queue on its next run, at most 15 minutes later, so it must be running. Do not send the ids yourself as well, or each job is queued twice.

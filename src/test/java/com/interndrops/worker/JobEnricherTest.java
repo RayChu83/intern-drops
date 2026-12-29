@@ -3,6 +3,7 @@ package com.interndrops.worker;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -68,6 +69,17 @@ class JobEnricherTest {
 
 		assertThatThrownBy(() -> enricher.enrich(1)).isSameAs(busy);
 		verify(repository, never()).save(anyLong(), any());
+		verify(repository).markFailed(1);
+	}
+
+	@Test
+	void reportsTheOriginalFailureWhenItCannotBeRecorded() {
+		job(false);
+		TransientFailureException busy = new TransientFailureException("429", null);
+		when(scraper.scrape(APPLY)).thenThrow(busy);
+		doThrow(new IllegalStateException("database down")).when(repository).markFailed(1);
+
+		assertThatThrownBy(() -> enricher.enrich(1)).isSameAs(busy);
 	}
 
 	private void job(boolean enriched) {

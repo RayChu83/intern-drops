@@ -139,6 +139,7 @@ class WorkerIntegrationTest {
 
 		assertThat(row(id).get("description_source")).isEqualTo("page_text");
 		assertThat(visits).hasValue(2);
+		assertThat(row(id).get("failed_at")).isNull();
 	}
 
 	@Test
@@ -185,6 +186,7 @@ class WorkerIntegrationTest {
 
 		assertThat(dead).containsExactlyInAnyOrder(Long.toString(id), Long.toString(missing));
 		assertThat(row(id)).containsEntry("enriched_at", null).containsEntry("description_source", null);
+		assertThat(row(id).get("failed_at")).isNotNull();
 		assertThat(hits("/down")).isEqualTo(3);
 	}
 
@@ -219,7 +221,7 @@ class WorkerIntegrationTest {
 	}
 
 	private Map<String, Object> row(long id) {
-		return jdbc.queryForMap("SELECT description, description_source, enriched_at FROM jobs WHERE id = ?", id);
+		return jdbc.queryForMap("SELECT description, description_source, enriched_at, failed_at FROM jobs WHERE id = ?", id);
 	}
 
 	private void send(long id) {

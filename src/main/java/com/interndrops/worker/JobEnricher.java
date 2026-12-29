@@ -25,9 +25,24 @@ public class JobEnricher {
 		if (job.enriched()) {
 			return;
 		}
-		Description description = scraper.scrape(job.applyUrl());
-		if (repository.save(jobId, description)) {
-			log.info("Job {} finished, description source: {}", jobId, description.source().dbValue());
+		try {
+			Description description = scraper.scrape(job.applyUrl());
+			if (repository.save(jobId, description)) {
+				log.info("Job {} finished, description source: {}", jobId, description.source().dbValue());
+			}
+		}
+		catch (RuntimeException | Error e) {
+			markFailed(jobId, e);
+			throw e;
+		}
+	}
+
+	private void markFailed(long jobId, Throwable failure) {
+		try {
+			repository.markFailed(jobId);
+		}
+		catch (RuntimeException e) {
+			failure.addSuppressed(e);
 		}
 	}
 }
