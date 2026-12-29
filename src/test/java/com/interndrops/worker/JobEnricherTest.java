@@ -9,7 +9,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
@@ -71,7 +70,7 @@ class JobEnricherTest {
 	}
 
 	private JobPosting job(boolean enriched) {
-		JobPosting job = new JobPosting(1, APPLY, "Acme", "Intern", List.of("Austin"), List.of(), enriched);
+		JobPosting job = new JobPosting(1, APPLY, enriched);
 		when(repository.find(1)).thenReturn(Optional.of(job));
 		when(scraper.scrape(any())).thenReturn(Optional.empty());
 		return job;
