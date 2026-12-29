@@ -3,18 +3,11 @@ package com.interndrops.worker;
 import java.net.URI;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.jsoup.Jsoup;
-import org.jsoup.nodes.Element;
-import org.jsoup.nodes.Node;
-import org.jsoup.nodes.TextNode;
-import org.jsoup.parser.Parser;
-import org.jsoup.select.NodeTraversor;
-import org.jsoup.select.NodeVisitor;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.json.JsonReadFeature;
@@ -27,9 +20,6 @@ public class DescriptionScraper {
 	private static final Pattern GREENHOUSE_PATH = Pattern.compile("/([^/]+)/jobs/(\\d+)/?");
 
 	private static final Pattern LEVER_APPLY = Pattern.compile("^([^?#]+?)/apply/?(?=$|[?#])");
-
-	private static final Set<String> BLOCKS = Set.of(
-			"p", "li", "div", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6");
 
 	private final PageFetcher pageFetcher;
 	private final JsonMapper jsonMapper;
@@ -94,42 +84,6 @@ public class DescriptionScraper {
 	}
 
 	private static Optional<String> toText(String source) {
-		// Greenhouse and some company sites escape the whole description; others send plain text.
-		String decoded = source.contains("<") ? source : Parser.unescapeEntities(source, false);
-		String html = decoded.contains("<") ? decoded : decoded.replace("\n", "<br>");
-		StringBuilder text = new StringBuilder();
-		NodeTraversor.traverse(new NodeVisitor() {
-			@Override
-			public void head(Node node, int depth) {
-				if (node instanceof TextNode textNode) {
-					text.append(textNode.text());
-				}
-				else if (node instanceof Element element && element.normalName().equals("br")) {
-					text.append('\n');
-				}
-				else {
-					breakLine(node);
-				}
-			}
-
-			@Override
-			public void tail(Node node, int depth) {
-				breakLine(node);
-			}
-
-			private void breakLine(Node node) {
-				if (node instanceof Element element && BLOCKS.contains(element.normalName())) {
-					text.append('\n');
-				}
-			}
-		}, Jsoup.parseBodyFragment(html).body());
-		String plain = text.toString()
-				.replace('\u00a0', ' ')
-				// Postgres TEXT rejects NUL, which would fail the same way on every retry.
-				.replace("\0", "")
-				.replaceAll(" *\n *", "\n")
-				.replaceAll("\n{3,}", "\n\n")
-				.strip();
-		return plain.isEmpty() ? Optional.empty() : Optional.of(plain);
+		return Optional.of(HtmlText.of(source)).filter(text -> !text.isEmpty());
 	}
 }
