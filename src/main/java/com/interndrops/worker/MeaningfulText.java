@@ -24,7 +24,11 @@ final class MeaningfulText {
 	private static final Pattern ERROR_OR_CHALLENGE = ignoreCase(
 			"something went wrong|\\berror (has )?occurred|access (is |has been )?denied|request (has been |was )?blocked"
 					+ "|are you (a )?(human|robot)|you are (a )?human|not a robot"
-					+ "|(enable|requires?|turn on) javascript|javascript (is|must be) (\\w+ )?(disabled|required|enabled)");
+					// Only as an instruction to the visitor: a job may ask for JavaScript skills in its first line.
+					+ "|please (enable|turn on) javascript|(enable|turn on) javascript (to|and cookies|in your)\\b"
+					+ "|\\b(page|site|website|app|application|browser) requires javascript"
+					+ "|javascript (is|must be) (\\w+ )?(disabled|enabled)"
+					+ "|(^|[.!?\\n]\\s{0,9})javascript (is|must be) (\\w+ )?required");
 
 	private static final Pattern LOGIN = ignoreCase(
 			"forgot (your )?password|(sign|log) ?in (to (your|continue|view|access|apply)|with your)"
