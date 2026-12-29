@@ -3,93 +3,72 @@ package com.interndrops.worker;
 import java.net.URI;
 import java.util.List;
 import java.util.Optional;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
 import org.springframework.stereotype.Component;
-import tools.jackson.core.JacksonException;
-import tools.jackson.core.json.JsonReadFeature;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
+/** Tries each way to read a description, cheapest first, and stops at the first that finds one. */
 @Component
 public class DescriptionScraper {
 
-	private static final Pattern GREENHOUSE_PATH = Pattern.compile("/([^/]+)/jobs/(\\d+)/?");
-
 	private static final Pattern LEVER_APPLY = Pattern.compile("^([^?#]+?)/apply/?(?=$|[?#])");
 
+	private final GreenhouseApi greenhouseApi;
 	private final PageFetcher pageFetcher;
-	private final JsonMapper jsonMapper;
+	private final PageRenderer pageRenderer;
 
-	public DescriptionScraper(PageFetcher pageFetcher, JsonMapper jsonMapper) {
+	public DescriptionScraper(GreenhouseApi greenhouseApi, PageFetcher pageFetcher, PageRenderer pageRenderer) {
+		this.greenhouseApi = greenhouseApi;
 		this.pageFetcher = pageFetcher;
-		this.jsonMapper = jsonMapper;
+		this.pageRenderer = pageRenderer;
 	}
 
-	public Optional<String> scrape(String url) {
-		URI uri = PageFetcher.httpUri(url).orElse(null);
-		if (uri != null && uri.getHost().endsWith(".greenhouse.io")) {
-			Matcher path = GREENHOUSE_PATH.matcher(uri.getPath());
-			if (path.matches()) {
-				return scrapeGreenhouse(path.group(1), path.group(2));
-			}
+	public Description scrape(String applyUrl) {
+		return PageFetcher.httpUri(applyUrl)
+				.map(DescriptionScraper::withoutLeverApply)
+				.map(url -> greenhouseApi.describe(url).orElseGet(() -> scrapePage(url)))
+				.orElse(Description.NONE);
+	}
+
+	private Description scrapePage(URI url) {
+		return switch (pageFetcher.fetch(url)) {
+			case FetchResult.Gone gone -> Description.NONE;
+			case FetchResult.Refused refused -> scrapeRendered(url);
+			case FetchResult.Page page -> read(page).orElseGet(() -> scrapeRendered(url));
+		};
+	}
+
+	private Description scrapeRendered(URI url) {
+		return pageRenderer.render(url) instanceof FetchResult.Page page
+				? read(page).filter(found -> found.text() != null)
+						.map(found -> new Description(found.text(), DescriptionSource.BROWSER))
+						.orElse(Description.NONE)
+				: Description.NONE;
+	}
+
+	/** Empty means nothing here, keep looking. {@link Description#NONE} means looking further would be wrong. */
+	private static Optional<Description> read(FetchResult.Page page) {
+		if (GreenhouseApi.isClosedJob(page.finalUrl())) {
+			return Optional.of(Description.NONE);
 		}
-		if (uri != null && uri.getHost().equals("jobs.lever.co")) {
-			url = LEVER_APPLY.matcher(url).replaceFirst("$1");
+		Document document = Jsoup.parse(page.body());
+		List<String> labeled = LabeledData.descriptions(document);
+		if (labeled.size() > 1) {
+			return Optional.of(Description.NONE);
 		}
-		return download(url).flatMap(this::fromJsonLd);
+		return labeled.stream()
+				.filter(MeaningfulText::isMeaningful)
+				.findFirst()
+				.map(text -> new Description(text, DescriptionSource.LABELED))
+				.or(() -> PageText.description(document)
+						.map(text -> new Description(text, DescriptionSource.PAGE_TEXT)));
 	}
 
-	private Optional<String> download(String url) {
-		return PageFetcher.httpUri(url)
-				.map(pageFetcher::fetch)
-				.flatMap(result -> result instanceof FetchResult.Page page ? Optional.of(page.body()) : Optional.empty());
-	}
-
-	private Optional<String> scrapeGreenhouse(String board, String id) {
-		return download("https://boards-api.greenhouse.io/v1/boards/" + board + "/jobs/" + id)
-				.map(json -> jsonMapper.readTree(json).path("content").asString(""))
-				.flatMap(DescriptionScraper::toText);
-	}
-
-	private Optional<String> fromJsonLd(String html) {
-		List<String> descriptions = Jsoup.parse(html).select("script[type=application/ld+json]").stream()
-				.map(script -> parse(script.data()))
-				.flatMap(Optional::stream)
-				.flatMap(this::descriptions)
-				.distinct()
-				.toList();
-		// Several different postings mean a careers page, such as the redirect of a closed job.
-		return descriptions.size() == 1 ? Optional.of(descriptions.getFirst()) : Optional.empty();
-	}
-
-	private Optional<JsonNode> parse(String json) {
-		try {
-			return Optional.of(jsonMapper.reader().with(JsonReadFeature.ALLOW_UNESCAPED_CONTROL_CHARS).readTree(json));
-		}
-		catch (JacksonException e) {
-			return Optional.empty();
-		}
-	}
-
-	private Stream<String> descriptions(JsonNode node) {
-		Stream<String> own = isJobPosting(node.path("@type"))
-				? toText(node.path("description").asString("")).stream()
-				: Stream.empty();
-		return Stream.concat(own, node.valueStream().flatMap(this::descriptions));
-	}
-
-	private static boolean isJobPosting(JsonNode type) {
-		if (type.isArray()) {
-			return type.valueStream().anyMatch(DescriptionScraper::isJobPosting);
-		}
-		return "JobPosting".equals(type.asString(""));
-	}
-
-	private static Optional<String> toText(String source) {
-		return Optional.of(HtmlText.of(source)).filter(text -> !text.isEmpty());
+	private static URI withoutLeverApply(URI url) {
+		return url.getHost().equalsIgnoreCase("jobs.lever.co")
+				? URI.create(LEVER_APPLY.matcher(url.toString()).replaceFirst("$1"))
+				: url;
 	}
 }

@@ -21,16 +21,25 @@ class JobEnricherTest {
 	private final DescriptionScraper scraper = mock(DescriptionScraper.class);
 	private final JobEnricher enricher = new JobEnricher(repository, scraper);
 
-	private final TransientFailureException busy = new TransientFailureException("429", null);
-
 	@Test
-	void savesTheDescriptionFromTheApplyUrl() {
+	void savesTheDescription() {
 		job(false);
-		when(scraper.scrape(APPLY)).thenReturn(Optional.of("text"));
+		Description description = new Description("text", DescriptionSource.LABELED);
+		when(scraper.scrape(APPLY)).thenReturn(description);
 
 		enricher.enrich(1);
 
-		verify(repository).save(1, "text");
+		verify(repository).save(1, description);
+	}
+
+	@Test
+	void finishesAJobWithoutADescription() {
+		job(false);
+		when(scraper.scrape(APPLY)).thenReturn(Description.NONE);
+
+		enricher.enrich(1);
+
+		verify(repository).save(1, Description.NONE);
 	}
 
 	@Test
@@ -52,27 +61,16 @@ class JobEnricherTest {
 	}
 
 	@Test
-	void retriesATransientFailureBeforeTheLastAttempt() {
+	void savesNothingAfterATemporaryFailure() {
 		job(false);
+		TransientFailureException busy = new TransientFailureException("429", null);
 		when(scraper.scrape(APPLY)).thenThrow(busy);
 
 		assertThatThrownBy(() -> enricher.enrich(1)).isSameAs(busy);
 		verify(repository, never()).save(anyLong(), any());
 	}
 
-	@Test
-	void finishesWithoutADescriptionWhenNothingMatches() {
-		job(false);
-
-		enricher.enrich(1);
-
-		verify(repository).save(1, null);
-	}
-
-	private JobPosting job(boolean enriched) {
-		JobPosting job = new JobPosting(1, APPLY, enriched);
-		when(repository.find(1)).thenReturn(Optional.of(job));
-		when(scraper.scrape(any())).thenReturn(Optional.empty());
-		return job;
+	private void job(boolean enriched) {
+		when(repository.find(1)).thenReturn(Optional.of(new JobPosting(1, APPLY, enriched)));
 	}
 }

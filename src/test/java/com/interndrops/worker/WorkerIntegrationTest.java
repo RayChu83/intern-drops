@@ -1,20 +1,19 @@
 package com.interndrops.worker;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
+import java.util.stream.IntStream;
 
-import com.sun.net.httpserver.HttpServer;
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +23,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -40,8 +40,8 @@ import software.amazon.awssdk.services.sqs.model.Message;
 import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
 
 @SpringBootTest(classes = WorkerApplication.class, webEnvironment = SpringBootTest.WebEnvironment.NONE,
-		properties = { "worker.request-timeout=1s", "worker.browser-timeout=10s", "worker.visibility-timeout=30s", "worker.backoff-base=1s",
-				"worker.backoff-max=1s" })
+		properties = { "worker.request-timeout=1s", "worker.browser-timeout=10s", "worker.visibility-timeout=30s",
+				"worker.backoff-base=1s", "worker.backoff-max=1s" })
 @ActiveProfiles("worker")
 @Import(WorkerIntegrationTest.LocalSqs.class)
 @DirtiesContext
@@ -54,9 +54,8 @@ class WorkerIntegrationTest {
 			.withExposedPorts(9324)
 			.waitingFor(Wait.forListeningPort());
 
-	private static final Map<String, AtomicInteger> hits = new ConcurrentHashMap<>();
+	private static final TestSite site = new TestSite();
 
-	private static HttpServer pages;
 	private static String queueUrl;
 	private static String deadLetterUrl;
 
@@ -71,7 +70,6 @@ class WorkerIntegrationTest {
 					QueueAttributeName.REDRIVE_POLICY,
 					"{\"deadLetterTargetArn\":\"" + arn + "\",\"maxReceiveCount\":3}"))).queueUrl();
 		}
-		startPages();
 	}
 
 	@TestConfiguration
@@ -90,7 +88,6 @@ class WorkerIntegrationTest {
 		}
 	}
 
-
 	@DynamicPropertySource
 	static void queue(DynamicPropertyRegistry registry) {
 		registry.add("jobs.queue.url", () -> queueUrl);
@@ -106,7 +103,7 @@ class WorkerIntegrationTest {
 			sqs.sendMessage(request -> request.queueUrl(queueUrl).messageBody("stop"));
 		}
 		stopping.join();
-		pages.stop(0);
+		site.close();
 	}
 
 	@Autowired
@@ -117,7 +114,7 @@ class WorkerIntegrationTest {
 
 	@Test
 	void savesTheDescriptionOnceAndEmptiesTheQueue() {
-		long id = insert("/ok");
+		long id = insert(site.page("/ok", SavedPages.html("jsonld")));
 
 		send(id);
 		awaitEmptyQueue();
@@ -125,36 +122,55 @@ class WorkerIntegrationTest {
 		send(id);
 		awaitEmptyQueue();
 
-		assertThat(first.get("description")).isEqualTo("Build things");
+		assertThat(first.get("description")).asString().contains("Telemetry team");
+		assertThat(first.get("description_source")).isEqualTo("labeled");
 		assertThat(row(id)).isEqualTo(first);
-		assertThat(hits.get("/ok")).hasValue(1);
+		assertThat(hits("/ok")).isEqualTo(1);
 	}
 
 	@Test
 	void retriesARateLimitedPage() {
-		long id = insert("/busy-once");
+		AtomicInteger visits = new AtomicInteger();
+		long id = insert(site.on("/busy-once", exchange -> TestSite.answer(exchange,
+				visits.incrementAndGet() == 1 ? 429 : 200, "text/html", SavedPages.html("page-text"))));
 
 		send(id);
 		awaitEmptyQueue();
 
-		assertThat(row(id).get("description")).isEqualTo("Build things");
-		assertThat(hits.get("/busy-once")).hasValue(2);
+		assertThat(row(id).get("description_source")).isEqualTo("page_text");
+		assertThat(visits).hasValue(2);
 	}
 
 	@Test
-	void finishesAPageWithoutDataWithNoDescription() {
-		long id = insert("/plain");
+	void rendersSeveralPagesAtOnce() {
+		List<Long> ids = IntStream.range(0, 4)
+				.mapToObj(i -> insert(site.page("/script" + i, SavedPages.html("javascript"))))
+				.toList();
+
+		ids.forEach(this::send);
+		awaitEmptyQueue();
+
+		assertThat(ids).allSatisfy(id -> {
+			assertThat(row(id).get("description")).asString().contains("Telemetry team");
+			assertThat(row(id).get("description_source")).isEqualTo("browser");
+		});
+	}
+
+	@Test
+	void finishesAPageWithoutADescription() {
+		long id = insert(site.page("/empty", SavedPages.html("javascript-empty")));
 
 		send(id);
 		awaitEmptyQueue();
 
 		assertThat(row(id).get("description")).isNull();
+		assertThat(row(id).get("description_source")).isEqualTo("none");
 		assertThat(row(id).get("enriched_at")).isNotNull();
 	}
 
 	@Test
 	void deadLettersAnAlwaysFailingPageAndAMissingJobOnce() {
-		long id = insert("/down");
+		long id = insert(site.status("/down", 503));
 		long missing = 999_999;
 
 		send(id);
@@ -168,18 +184,42 @@ class WorkerIntegrationTest {
 		});
 
 		assertThat(dead).containsExactlyInAnyOrder(Long.toString(id), Long.toString(missing));
-		assertThat(row(id).get("enriched_at")).isNull();
-		assertThat(hits.get("/down")).hasValue(3);
+		assertThat(row(id)).containsEntry("enriched_at", null).containsEntry("description_source", null);
+		assertThat(hits("/down")).isEqualTo(3);
 	}
 
-	private long insert(String path) {
+	@Test
+	void theMigrationLeavesExistingRowsUnchanged() {
+		FluentConfiguration oldSchema = Flyway.configure().dataSource(jdbc.getDataSource()).schemas("old");
+		oldSchema.target("4").load().migrate();
+		jdbc.update("""
+				INSERT INTO old.jobs (apply_url, company, title, source, description, enriched_at)
+				VALUES ('a', 'Acme', 'Intern', 'test', 'text', now()), ('b', 'Acme', 'Intern', 'test', NULL, now())
+				""");
+		String select = "SELECT id, apply_url, description, enriched_at, queued_at FROM old.jobs ORDER BY id";
+		List<Map<String, Object>> before = jdbc.queryForList(select);
+
+		oldSchema.target("5").load().migrate();
+
+		assertThat(jdbc.queryForList(select)).isEqualTo(before);
+		assertThat(jdbc.queryForList("SELECT description_source FROM old.jobs", String.class))
+				.containsExactly(null, null);
+		assertThatThrownBy(() -> jdbc.update("UPDATE old.jobs SET description_source = 'guess'"))
+				.isInstanceOf(DataIntegrityViolationException.class);
+	}
+
+	private static long hits(String path) {
+		return site.requests().stream().filter(path::equals).count();
+	}
+
+	private long insert(URI url) {
 		return jdbc.queryForObject("""
 				INSERT INTO jobs (apply_url, company, title, source) VALUES (?, 'Acme', 'Intern', 'test') RETURNING id
-				""", Long.class, "http://127.0.0.1:" + pages.getAddress().getPort() + path);
+				""", Long.class, url.toString());
 	}
 
 	private Map<String, Object> row(long id) {
-		return jdbc.queryForMap("SELECT description, enriched_at FROM jobs WHERE id = ?", id);
+		return jdbc.queryForMap("SELECT description, description_source, enriched_at FROM jobs WHERE id = ?", id);
 	}
 
 	private void send(long id) {
@@ -195,7 +235,7 @@ class WorkerIntegrationTest {
 	}
 
 	private static void await(BooleanSupplier condition) {
-		long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+		long deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos();
 		while (!condition.getAsBoolean()) {
 			assertThat(System.nanoTime()).as("timed out").isLessThan(deadline);
 			try {
@@ -213,26 +253,5 @@ class WorkerIntegrationTest {
 				.region(Region.US_EAST_2)
 				.credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create("fake", "fake")))
 				.build();
-	}
-
-	private static void startPages() {
-		try {
-			pages = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-		}
-		catch (IOException e) {
-			throw new IllegalStateException(e);
-		}
-		pages.createContext("/", exchange -> {
-			String path = exchange.getRequestURI().getPath();
-			int hit = hits.computeIfAbsent(path, key -> new AtomicInteger()).incrementAndGet();
-			int status = path.equals("/down") ? 503 : path.equals("/busy-once") && hit == 1 ? 429 : 200;
-			byte[] body = (path.equals("/plain") ? "<p>Apply here</p>" : """
-					<script type="application/ld+json">{"@type":"JobPosting","description":"<p>Build things</p>"}</script>
-					""").getBytes(StandardCharsets.UTF_8);
-			exchange.sendResponseHeaders(status, body.length);
-			exchange.getResponseBody().write(body);
-			exchange.close();
-		});
-		pages.start();
 	}
 }
