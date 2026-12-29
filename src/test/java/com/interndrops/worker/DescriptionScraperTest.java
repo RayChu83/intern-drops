@@ -120,6 +120,14 @@ class DescriptionScraperTest {
 		assertThat(scraper.scrape(JOB).source()).isEqualTo(DescriptionSource.BROWSER);
 	}
 
+	@Test
+	void doesNotStartTheBrowserForAnInternalAddress() {
+		when(fetcher.fetch(URI.create(JOB))).thenReturn(new FetchResult.Blocked());
+
+		assertThat(scraper.scrape(JOB)).isEqualTo(Description.NONE);
+		verifyNoInteractions(renderer);
+	}
+
 	@ParameterizedTest
 	@ValueSource(strings = { "javascript-empty", "jsonld-several", "not-found", "login", "application-form", "short" })
 	void findsNothingWhenTheRenderedPageHasNoDescription(String rendered) {

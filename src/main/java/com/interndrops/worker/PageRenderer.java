@@ -82,7 +82,10 @@ public class PageRenderer {
 					.setTimeout(millisUntil(deadline)));
 		}
 		catch (PlaywrightException e) {
-			if (e.getMessage().contains("Download is starting") || document.failedOnBlockedHost()) {
+			if (document.failedOnBlockedHost()) {
+				return new FetchResult.Blocked();
+			}
+			if (e.getMessage().contains("Download is starting")) {
 				return new FetchResult.Refused();
 			}
 			throw e;
@@ -139,7 +142,7 @@ public class PageRenderer {
 
 		private FetchResult result(URI url, String html) {
 			if (failedOnBlockedHost()) {
-				return new FetchResult.Refused();
+				return new FetchResult.Blocked();
 			}
 			if (failed != null) {
 				throw new TransientFailureException(failed.url() + " failed: " + failed.failure(), null);

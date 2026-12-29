@@ -34,9 +34,11 @@ public class PageFetcher {
 	private final HttpClient httpClient;
 	private final ExecutorService downloads = Executors.newVirtualThreadPerTaskExecutor();
 	private final Duration timeout;
+	private final PublicOnlyProxy proxy;
 
 	public PageFetcher(WorkerSettings settings, PublicOnlyProxy proxy) {
 		this.timeout = settings.requestTimeout();
+		this.proxy = proxy;
 		this.httpClient = HttpClient.newBuilder()
 				.proxy(ProxySelector.of(proxy.address()))
 				.followRedirects(HttpClient.Redirect.NORMAL)
@@ -61,8 +63,12 @@ public class PageFetcher {
 			if (e.getCause() instanceof TransientFailureException failure) {
 				throw failure;
 			}
+			if (blockedByProxy(e.getCause())) {
+				log.warn("{} leads to an internal address", url);
+				return new FetchResult.Blocked();
+			}
 			// HttpClient cannot request some valid URLs, such as an https one with an IPv6 address.
-			if (blockedByProxy(e.getCause()) || e.getCause() instanceof IllegalArgumentException) {
+			if (e.getCause() instanceof IllegalArgumentException) {
 				log.warn("{} cannot be downloaded: {}", url, e.getCause().getMessage());
 				return new FetchResult.Refused();
 			}
@@ -83,6 +89,11 @@ public class PageFetcher {
 			throwIfTemporary(url, status, response.headers().firstValue("Retry-After").orElse(null));
 			if (status == 404 || status == 410) {
 				return new FetchResult.Gone();
+			}
+			// Over plain http the proxy's own 403 looks like one from the site.
+			if (status == 403 && proxy.blocks(response.uri().getHost())) {
+				log.warn("{} leads to an internal address", url);
+				return new FetchResult.Blocked();
 			}
 			if (status < 200 || status >= 300) {
 				log.warn("{} answered {}", url, status);

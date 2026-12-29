@@ -33,6 +33,7 @@ public class GreenhouseApi {
 		URI api = URI.create("https://boards-api.greenhouse.io/v1/boards/" + path.group(1) + "/jobs/" + path.group(2));
 		return switch (pageFetcher.fetch(api)) {
 			case FetchResult.Gone gone -> Optional.of(Description.NONE);
+			case FetchResult.Blocked blocked -> Optional.empty();
 			case FetchResult.Refused refused -> Optional.empty();
 			case FetchResult.Page page -> Optional.of(content(page.body()))
 					.filter(MeaningfulText::isMeaningful)

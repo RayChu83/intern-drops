@@ -125,11 +125,11 @@ class PageRendererTest {
 
 	@ParameterizedTest
 	@ValueSource(strings = { "https://10.0.0.1/", "https://127.0.0.2/" })
-	void anInternalAddressIsRefusedDirectlyByRedirectAndByScript(String url) {
-		assertThat(renderer.render(URI.create(url))).isInstanceOf(FetchResult.Refused.class);
-		assertThat(renderer.render(site.redirect("/redirect", url))).isInstanceOf(FetchResult.Refused.class);
+	void anInternalAddressIsBlockedDirectlyByRedirectAndByScript(String url) {
+		assertThat(renderer.render(URI.create(url))).isInstanceOf(FetchResult.Blocked.class);
+		assertThat(renderer.render(site.redirect("/redirect", url))).isInstanceOf(FetchResult.Blocked.class);
 		assertThat(renderer.render(site.page("/script", "<script>location.href = '" + url + "'</script>")))
-				.isInstanceOf(FetchResult.Refused.class);
+				.isInstanceOf(FetchResult.Blocked.class);
 	}
 
 	@Test

@@ -107,10 +107,15 @@ class PageFetcherTest {
 
 	@ParameterizedTest
 	@ValueSource(strings = { "http://10.0.0.1/", "https://10.0.0.1/", "http://169.254.169.254/latest/meta-data",
-			"https://[::1]/", "http://127.0.0.2/" })
-	void anInternalAddressIsRefusedDirectlyAndByRedirect(String url) {
-		assertThat(fetcher.fetch(URI.create(url))).isInstanceOf(FetchResult.Refused.class);
-		assertThat(fetcher.fetch(site.redirect("/redirect", url))).isInstanceOf(FetchResult.Refused.class);
+			"http://[::1]/", "http://127.0.0.2/" })
+	void anInternalAddressIsBlockedDirectlyAndByRedirect(String url) {
+		assertThat(fetcher.fetch(URI.create(url))).isInstanceOf(FetchResult.Blocked.class);
+		assertThat(fetcher.fetch(site.redirect("/redirect", url))).isInstanceOf(FetchResult.Blocked.class);
+	}
+
+	@Test
+	void anHttpsIpv6AddressIsLeftToTheBrowser() {
+		assertThat(fetcher.fetch(URI.create("https://[::1]/"))).isInstanceOf(FetchResult.Refused.class);
 	}
 
 	private URI busy(String retryAfter) {

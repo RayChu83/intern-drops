@@ -47,6 +47,7 @@ public class DescriptionScraper {
 		}
 		return switch (download) {
 			case FetchResult.Gone gone -> Description.NONE;
+			case FetchResult.Blocked blocked -> Description.NONE;
 			case FetchResult.Refused refused -> scrapeRendered(url);
 			case FetchResult.Page page -> read(page).orElseGet(() -> scrapeRendered(url));
 		};

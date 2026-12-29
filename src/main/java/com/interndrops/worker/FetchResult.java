@@ -12,7 +12,11 @@ public sealed interface FetchResult {
 	record Gone() implements FetchResult {
 	}
 
-	/** Any other answer that a retry will not change, such as 403 or a blocked address. */
+	/** The URL leads to an internal address, which no way of loading it may reach. */
+	record Blocked() implements FetchResult {
+	}
+
+	/** Any other answer that a retry will not change, such as 403. */
 	record Refused() implements FetchResult {
 	}
 }
