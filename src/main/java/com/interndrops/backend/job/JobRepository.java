@@ -30,7 +30,7 @@ public class JobRepository {
 	@Transactional
 	public int saveNew(List<Job> jobs) {
 		int[][] counts = jdbcTemplate.batchUpdate(INSERT, jobs, 500, (statement, job) -> {
-			statement.setString(1, job.applyUrl());
+			statement.setString(1, ApplyUrls.stripTracking(job.applyUrl()));
 			statement.setString(2, job.company());
 			statement.setString(3, job.title());
 			statement.setString(4, job.category().name());
