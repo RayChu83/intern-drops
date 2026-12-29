@@ -38,8 +38,8 @@ class QueueWorkerTest {
 
 	private final SqsClient sqs = mock(SqsClient.class);
 	private final JobEnricher enricher = mock(JobEnricher.class);
-	private final WorkerSettings settings = new WorkerSettings(1, Duration.ofSeconds(15), Duration.ofMinutes(3),
-			Duration.ofMinutes(1), Duration.ofHours(1));
+	private final WorkerSettings settings = new WorkerSettings(1, Duration.ofSeconds(15), Duration.ofSeconds(30),
+			Duration.ofMinutes(3), Duration.ofMinutes(1), Duration.ofHours(1));
 	private final QueueWorker worker = new QueueWorker(sqs, enricher, settings, "queue");
 
 	@AfterEach
@@ -133,10 +133,12 @@ class QueueWorkerTest {
 	}
 
 	@ParameterizedTest
-	@CsvSource({ "0, PT15S, PT3M, PT1M, PT1H", "2, PT15S, PT75S, PT1M, PT1H", "2, PT15S, PT3M, PT1M, PT12H",
-			"2, PT15S, PT3M, PT2H, PT1H" })
-	void rejectsUnsafeSettings(int concurrency, Duration request, Duration visibility, Duration base, Duration max) {
-		assertThatThrownBy(() -> new WorkerSettings(concurrency, request, visibility, base, max))
+	@CsvSource({ "0, PT15S, PT30S, PT3M, PT1M, PT1H", "2, PT15S, PT30S, PT90S, PT1M, PT1H",
+			"2, PT15S, PT75S, PT3M, PT1M, PT1H", "2, PT15S, PT30S, PT3M, PT1M, PT12H",
+			"2, PT15S, PT30S, PT3M, PT2H, PT1H" })
+	void rejectsUnsafeSettings(int concurrency, Duration request, Duration browser, Duration visibility,
+			Duration base, Duration max) {
+		assertThatThrownBy(() -> new WorkerSettings(concurrency, request, browser, visibility, base, max))
 				.isInstanceOf(IllegalArgumentException.class);
 	}
 

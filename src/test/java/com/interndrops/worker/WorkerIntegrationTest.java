@@ -40,7 +40,7 @@ import software.amazon.awssdk.services.sqs.model.Message;
 import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
 
 @SpringBootTest(classes = WorkerApplication.class, webEnvironment = SpringBootTest.WebEnvironment.NONE,
-		properties = { "worker.request-timeout=1s", "worker.visibility-timeout=10s", "worker.backoff-base=1s",
+		properties = { "worker.request-timeout=1s", "worker.browser-timeout=10s", "worker.visibility-timeout=30s", "worker.backoff-base=1s",
 				"worker.backoff-max=1s" })
 @ActiveProfiles("worker")
 @Import(WorkerIntegrationTest.LocalSqs.class)

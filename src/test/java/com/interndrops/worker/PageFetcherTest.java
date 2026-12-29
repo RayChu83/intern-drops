@@ -135,7 +135,7 @@ class PageFetcherTest {
 	}
 
 	private static PageFetcher fetcher(Duration timeout) {
-		return new PageFetcher(new WorkerSettings(1, timeout, timeout.multipliedBy(6), Duration.ofSeconds(1),
+		return new PageFetcher(new WorkerSettings(1, timeout, timeout, timeout.multipliedBy(6), Duration.ofSeconds(1),
 				Duration.ofSeconds(1)));
 	}
 
