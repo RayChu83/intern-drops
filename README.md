@@ -7,3 +7,45 @@ The goal of this project is to build an event driven system backed by a message 
 Combination of strict job filters and taste profiles to personalize job recommendations. Incorporate a swipe-left-right to determine certain job listings and interests. These get transformed to a vector as their taste profile where we allow for vector based personalization.
 
 Note. Hold off on Instagram stories as there is no straight forward path on implementation. For now GitHub repositories for jobs can be sufficient.
+
+## Scraping worker
+
+The worker takes job ids from the queue and saves a description from each job's `apply_url`. It tries these steps in order and stops at the first one that finds a description. The `description_source` column says which one did.
+
+| Step | `description_source` |
+| --- | --- |
+| Greenhouse API, for `greenhouse.io` links | `greenhouse` |
+| JobPosting data in the page (JSON-LD, then microdata) | `labeled` |
+| Text of the page | `page_text` |
+| The same two checks after rendering the page in headless Chromium | `browser` |
+| Nothing found, so the description is null | `none` |
+
+### Install the browser
+
+The worker does not start without Chromium. Install it once on each machine, and again after you change the Playwright version in `pom.xml`:
+
+```sh
+./mvnw compile exec:java -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install chromium"
+```
+
+On Linux, use `install --with-deps chromium` to also install the system libraries that Chromium needs. This asks for root access.
+
+### Re-run old jobs
+
+The worker skips jobs that have `enriched_at` set. To try the jobs without a description again:
+
+1. Stop any older version of the worker and start this one. It adds the `description_source` column.
+2. Check how many jobs you are about to re-run:
+
+   ```sql
+   SELECT count(*) FROM jobs WHERE enriched_at IS NOT NULL AND description IS NULL;
+   ```
+
+3. Reset them:
+
+   ```sql
+   UPDATE jobs SET enriched_at = NULL, description_source = NULL, queued_at = NULL
+   WHERE enriched_at IS NOT NULL AND description IS NULL;
+   ```
+
+The back-end sends every job without a `queued_at` to the queue on its next run, at most 15 minutes later, so it must be running. Do not send the ids yourself as well, or each job is queued twice.
