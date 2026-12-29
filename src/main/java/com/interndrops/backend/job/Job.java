@@ -11,6 +11,5 @@ public record Job(
 		List<String> locations,
 		String sponsorship,
 		List<String> terms,
-		Instant postedAt,
-		String source) {
+		Instant postedAt) {
 }

@@ -5,5 +5,7 @@ import java.util.function.Consumer;
 
 public interface JobSource {
 
+	String name();
+
 	void fetch(Consumer<List<Job>> save);
 }

@@ -39,6 +39,11 @@ public class SimplifyJobSource implements JobSource {
 	}
 
 	@Override
+	public String name() {
+		return SOURCE;
+	}
+
+	@Override
 	public void fetch(Consumer<List<Job>> save) {
 		ResponseEntity<String> response = restClient.get()
 				.uri(URL)
@@ -72,8 +77,7 @@ public class SimplifyJobSource implements JobSource {
 				listing.locations(),
 				"Other".equals(listing.sponsorship()) ? null : listing.sponsorship(),
 				listing.terms(),
-				Instant.ofEpochSecond(listing.datePosted()),
-				SOURCE);
+				Instant.ofEpochSecond(listing.datePosted()));
 	}
 
 	private static Category toCategory(String category) {

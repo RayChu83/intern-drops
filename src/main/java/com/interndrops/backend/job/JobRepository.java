@@ -17,6 +17,10 @@ public class JobRepository {
 			ON CONFLICT (apply_url) DO NOTHING
 			""";
 
+	private static final String ADD_SOURCE = "INSERT INTO sources (source) VALUES (?) ON CONFLICT (source) DO NOTHING";
+
+	private static final String MARK_SOURCE_QUEUED = "UPDATE jobs SET queued_at = now() WHERE source = ? AND queued_at IS NULL";
+
 	private static final String SELECT_UNQUEUED = "SELECT id FROM jobs WHERE queued_at IS NULL ORDER BY id";
 
 	private static final String MARK_QUEUED = "UPDATE jobs SET queued_at = now() WHERE id = ?";
@@ -28,7 +32,8 @@ public class JobRepository {
 	}
 
 	@Transactional
-	public int saveNew(List<Job> jobs) {
+	public int saveNew(String source, List<Job> jobs) {
+		boolean firstFetch = jdbcTemplate.update(ADD_SOURCE, source) == 1;
 		int[][] counts = jdbcTemplate.batchUpdate(INSERT, jobs, 500, (statement, job) -> {
 			statement.setString(1, ApplyUrls.stripTracking(job.applyUrl()));
 			statement.setString(2, job.company());
@@ -38,8 +43,11 @@ public class JobRepository {
 			statement.setString(6, job.sponsorship());
 			statement.setArray(7, statement.getConnection().createArrayOf("text", job.terms().toArray()));
 			statement.setTimestamp(8, Timestamp.from(job.postedAt()));
-			statement.setString(9, job.source());
+			statement.setString(9, source);
 		});
+		if (firstFetch) {
+			jdbcTemplate.update(MARK_SOURCE_QUEUED, source);
+		}
 		return Arrays.stream(counts).flatMapToInt(Arrays::stream).sum();
 	}
 
