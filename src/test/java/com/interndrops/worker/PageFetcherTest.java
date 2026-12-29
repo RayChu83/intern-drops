@@ -65,6 +65,16 @@ class PageFetcherTest {
 	}
 
 	@Test
+	void onlyAServerErrorWithoutRetryAfterIsWorthTryingInABrowser() {
+		assertThat(failure(fetcher, site.status("/x", 503))).isInstanceOf(DownloadFailedException.class);
+		assertThat(failure(fetcher, site.status("/x", 429))).isNotInstanceOf(DownloadFailedException.class);
+		assertThat(failure(fetcher, site.on("/later", exchange -> {
+			exchange.getResponseHeaders().add("Retry-After", "60");
+			exchange.sendResponseHeaders(503, -1);
+		}))).isNotInstanceOf(DownloadFailedException.class);
+	}
+
+	@Test
 	void carriesANumericRetryAfter() {
 		assertThat(failure(fetcher, busy("120")).retryAfter()).isEqualTo(Duration.ofSeconds(120));
 		assertThat(failure(fetcher, busy("tomorrow")).retryAfter()).isNull();

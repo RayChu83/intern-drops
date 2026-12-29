@@ -51,7 +51,7 @@ public class PageFetcher {
 			return download.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
 		}
 		catch (TimeoutException e) {
-			throw new TransientFailureException(url + " timed out", null);
+			throw new DownloadFailedException(url + " timed out");
 		}
 		catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -99,6 +99,9 @@ public class PageFetcher {
 	}
 
 	static void throwIfTemporary(URI url, int status, String retryAfter) {
+		if (status >= 500 && retryAfter == null) {
+			throw new DownloadFailedException(url + " answered " + status);
+		}
 		if (status == 408 || status == 425 || status == 429 || status >= 500) {
 			Duration wait = retryAfter != null && retryAfter.matches("\\d{1,9}")
 					? Duration.ofSeconds(Long.parseLong(retryAfter))

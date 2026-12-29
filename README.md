@@ -17,7 +17,7 @@ The worker takes job ids from the queue and saves a description from each job's 
 | Greenhouse API, for `greenhouse.io` links | `greenhouse` |
 | JobPosting data in the page (JSON-LD, then microdata) | `labeled` |
 | Text of the page | `page_text` |
-| The same two checks after rendering the page in headless Chromium | `browser` |
+| The same two checks after rendering the page in headless Chromium, also used when the download times out or gets a server error | `browser` |
 | Nothing found, so the description is null | `none` |
 
 ### Install the browser

@@ -112,6 +112,14 @@ class DescriptionScraperTest {
 		assertThat(scraper.scrape(JOB).source()).isEqualTo(DescriptionSource.BROWSER);
 	}
 
+	@Test
+	void rendersAPageWhoseDownloadFails() {
+		when(fetcher.fetch(URI.create(JOB))).thenThrow(new DownloadFailedException("503"));
+		rendered(SavedPages.html("page-text"));
+
+		assertThat(scraper.scrape(JOB).source()).isEqualTo(DescriptionSource.BROWSER);
+	}
+
 	@ParameterizedTest
 	@ValueSource(strings = { "javascript-empty", "jsonld-several", "not-found", "login", "application-form", "short" })
 	void findsNothingWhenTheRenderedPageHasNoDescription(String rendered) {

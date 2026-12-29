@@ -158,6 +158,19 @@ class WorkerIntegrationTest {
 	}
 
 	@Test
+	void rendersAPageThatOnlyFailsPlainDownloads() {
+		long id = insert(site.on("/browsers-only", exchange -> {
+			boolean browser = exchange.getRequestHeaders().getFirst("User-Agent").contains("Chrome");
+			TestSite.answer(exchange, browser ? 200 : 503, "text/html", SavedPages.html("page-text"));
+		}));
+
+		send(id);
+		awaitEmptyQueue();
+
+		assertThat(row(id).get("description_source")).isEqualTo("browser");
+	}
+
+	@Test
 	void finishesAPageWithoutADescription() {
 		long id = insert(site.page("/empty", SavedPages.html("javascript-empty")));
 
@@ -187,7 +200,8 @@ class WorkerIntegrationTest {
 		assertThat(dead).containsExactlyInAnyOrder(Long.toString(id), Long.toString(missing));
 		assertThat(row(id)).containsEntry("enriched_at", null).containsEntry("description_source", null);
 		assertThat(row(id).get("failed_at")).isNotNull();
-		assertThat(hits("/down")).isEqualTo(3);
+		// Three attempts, each a download and then the browser.
+		assertThat(hits("/down")).isEqualTo(6);
 	}
 
 	@Test

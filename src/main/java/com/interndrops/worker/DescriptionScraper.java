@@ -7,6 +7,8 @@ import java.util.regex.Pattern;
 
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /** Tries each way to read a description, cheapest first, and stops at the first that finds one. */
@@ -14,6 +16,8 @@ import org.springframework.stereotype.Component;
 public class DescriptionScraper {
 
 	private static final Pattern LEVER_APPLY = Pattern.compile("^([^?#]+?)/apply/?(?=$|[?#])");
+
+	private static final Logger log = LoggerFactory.getLogger(DescriptionScraper.class);
 
 	private final GreenhouseApi greenhouseApi;
 	private final PageFetcher pageFetcher;
@@ -33,7 +37,15 @@ public class DescriptionScraper {
 	}
 
 	private Description scrapePage(URI url) {
-		return switch (pageFetcher.fetch(url)) {
+		FetchResult download;
+		try {
+			download = pageFetcher.fetch(url);
+		}
+		catch (DownloadFailedException e) {
+			log.info("{}, trying the browser", e.getMessage());
+			return scrapeRendered(url);
+		}
+		return switch (download) {
 			case FetchResult.Gone gone -> Description.NONE;
 			case FetchResult.Refused refused -> scrapeRendered(url);
 			case FetchResult.Page page -> read(page).orElseGet(() -> scrapeRendered(url));
