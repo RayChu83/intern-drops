@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Careers</title>
+</head>
+<body>
+<div role="main">
+<div ng-if="sessionExpired">Your session has expired due to inactivity.</div>
+<div ng-repeat="job in results">{{job.title}} {{job.description}}</div>
+<p>Save your profile with your experience, skills and qualifications to hear about new openings. Save your profile with your experience, skills and qualifications to hear about new openings. Save your profile with your experience, skills and qualifications to hear about new openings. Save your profile with your experience, skills and qualifications to hear about new openings. Save your profile with your experience, skills and qualifications to hear about new openings. Save your profile with your experience, skills and qualifications to hear about new openings. Save your profile with your experience, skills and qualifications to hear about new openings. </p>
+<div ng-if="jobExpired">The job you are looking for has expired. {{contactText}}</div>
+</div>
+</body>
+</html>
