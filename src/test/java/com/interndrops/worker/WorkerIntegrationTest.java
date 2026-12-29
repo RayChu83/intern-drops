@@ -82,7 +82,14 @@ class WorkerIntegrationTest {
 		SqsClient localSqsClient() {
 			return localClient();
 		}
+
+		@Bean
+		@Primary
+		PublicOnlyProxy localProxy() {
+			return TestSettings.localProxy();
+		}
 	}
+
 
 	@DynamicPropertySource
 	static void queue(DynamicPropertyRegistry registry) {

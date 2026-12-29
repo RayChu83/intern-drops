@@ -40,11 +40,17 @@ public class DescriptionScraper {
 		if (uri != null && uri.getHost().equals("jobs.lever.co")) {
 			url = LEVER_APPLY.matcher(url).replaceFirst("$1");
 		}
-		return pageFetcher.fetch(url).flatMap(this::fromJsonLd);
+		return download(url).flatMap(this::fromJsonLd);
+	}
+
+	private Optional<String> download(String url) {
+		return PageFetcher.httpUri(url)
+				.map(pageFetcher::fetch)
+				.flatMap(result -> result instanceof FetchResult.Page page ? Optional.of(page.body()) : Optional.empty());
 	}
 
 	private Optional<String> scrapeGreenhouse(String board, String id) {
-		return pageFetcher.fetch("https://boards-api.greenhouse.io/v1/boards/" + board + "/jobs/" + id)
+		return download("https://boards-api.greenhouse.io/v1/boards/" + board + "/jobs/" + id)
 				.map(json -> jsonMapper.readTree(json).path("content").asString(""))
 				.flatMap(DescriptionScraper::toText);
 	}

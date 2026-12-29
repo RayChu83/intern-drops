@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.net.URI;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
@@ -73,7 +74,7 @@ class DescriptionScraperTest {
 	}
 
 	private void page(String url, String body) {
-		when(fetcher.fetch(url)).thenReturn(Optional.of(body));
+		when(fetcher.fetch(URI.create(url))).thenReturn(new FetchResult.Page(body, URI.create(url)));
 	}
 
 	private static String jsonLd(String json) {
