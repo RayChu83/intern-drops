@@ -17,6 +17,10 @@ public class JobRepository {
 			ON CONFLICT (apply_url) DO NOTHING
 			""";
 
+	private static final String SELECT_UNQUEUED = "SELECT id FROM jobs WHERE queued_at IS NULL ORDER BY id";
+
+	private static final String MARK_QUEUED = "UPDATE jobs SET queued_at = now() WHERE id = ?";
+
 	private final JdbcTemplate jdbcTemplate;
 
 	public JobRepository(JdbcTemplate jdbcTemplate) {
@@ -37,5 +41,13 @@ public class JobRepository {
 			statement.setString(9, job.source());
 		});
 		return Arrays.stream(counts).flatMapToInt(Arrays::stream).sum();
+	}
+
+	public List<Long> findUnqueuedIds() {
+		return jdbcTemplate.queryForList(SELECT_UNQUEUED, Long.class);
+	}
+
+	public void markQueued(long id) {
+		jdbcTemplate.update(MARK_QUEUED, id);
 	}
 }
