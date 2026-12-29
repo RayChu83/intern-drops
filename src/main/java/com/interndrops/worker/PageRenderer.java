@@ -4,6 +4,9 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
 
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserType;
@@ -33,6 +36,10 @@ public class PageRenderer {
 	private static final Playwright.CreateOptions NO_DOWNLOAD = new Playwright.CreateOptions()
 			.setEnv(Map.of("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD", "1"));
 
+	private static final Set<String> UNREAD_RESOURCES = Set.of("image", "font", "media");
+
+	private static final Duration TIME_BETWEEN_READS = Duration.ofSeconds(1);
+
 	private static final Logger log = LoggerFactory.getLogger(PageRenderer.class);
 
 	private final Duration timeout;
@@ -53,9 +60,10 @@ public class PageRenderer {
 		}
 	}
 
-	public FetchResult render(URI url) {
+	/** Stops waiting for the page early once {@code reader} finds the same text in it twice in a row. */
+	public FetchResult render(URI url, Function<FetchResult.Page, Optional<String>> reader) {
 		try (Playwright playwright = Playwright.create(NO_DOWNLOAD); Browser browser = launch(playwright)) {
-			return render(url, browser);
+			return render(url, reader, browser);
 		}
 		catch (PlaywrightException e) {
 			throw new TransientFailureException("Rendering " + url + " failed: " + e.getMessage(), null);
@@ -70,11 +78,19 @@ public class PageRenderer {
 				.setArgs(List.of("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")));
 	}
 
-	private FetchResult render(URI url, Browser browser) {
+	private FetchResult render(URI url, Function<FetchResult.Page, Optional<String>> reader, Browser browser) {
 		long deadline = System.nanoTime() + timeout.toNanos();
 		Page page = browser.newPage(new Browser.NewPageOptions()
 				.setAcceptDownloads(false)
 				.setServiceWorkers(ServiceWorkerPolicy.BLOCK));
+		page.route("**/*", route -> {
+			if (UNREAD_RESOURCES.contains(route.request().resourceType())) {
+				route.abort();
+			}
+			else {
+				route.resume();
+			}
+		});
 		MainDocument document = new MainDocument(page);
 		try {
 			page.navigate(url.toString(), new Page.NavigateOptions()
@@ -90,17 +106,39 @@ public class PageRenderer {
 			}
 			throw e;
 		}
-		try {
-			page.waitForLoadState(LoadState.NETWORKIDLE,
-					new Page.WaitForLoadStateOptions().setTimeout(millisUntil(deadline) / 2));
+		waitUntilReadable(page, url, reader, deadline);
+		return document.result(url, html(page, deadline));
+	}
+
+	private static void waitUntilReadable(Page page, URI url, Function<FetchResult.Page, Optional<String>> reader,
+			long deadline) {
+		long quietDeadline = deadline - (deadline - System.nanoTime()) / 2;
+		Optional<String> previous = Optional.empty();
+		while (System.nanoTime() < quietDeadline) {
+			try {
+				page.waitForLoadState(LoadState.NETWORKIDLE, new Page.WaitForLoadStateOptions()
+						.setTimeout(Math.min(TIME_BETWEEN_READS.toMillis(), millisUntil(quietDeadline))));
+				return;
+			}
+			catch (TimeoutError e) {
+				Optional<String> text = reader.apply(new FetchResult.Page(html(page, deadline), finalUrl(page, url)));
+				if (text.isPresent() && text.equals(previous)) {
+					return;
+				}
+				previous = text;
+			}
 		}
-		catch (TimeoutError e) {
-			log.debug("{} never went quiet, reading it as it is", url);
-		}
-		// Unlike page.content(), this gives up on a page whose script never ends.
-		String html = (String) page.waitForFunction("() => document.documentElement.outerHTML", null,
+		log.debug("{} never went quiet, reading it as it is", url);
+	}
+
+	/** Unlike page.content(), this gives up on a page whose script never ends. */
+	private static String html(Page page, long deadline) {
+		return (String) page.waitForFunction("() => document.documentElement.outerHTML", null,
 				new Page.WaitForFunctionOptions().setTimeout(millisUntil(deadline))).jsonValue();
-		return document.result(url, html);
+	}
+
+	private static URI finalUrl(Page page, URI url) {
+		return PageFetcher.httpUri(page.url()).orElse(url);
 	}
 
 	/** At least 1, because Playwright takes 0 as no limit. */
@@ -151,7 +189,7 @@ public class PageRenderer {
 			if (answer.status() == 404 || answer.status() == 410) {
 				return new FetchResult.Gone();
 			}
-			return new FetchResult.Page(html, PageFetcher.httpUri(page.url()).orElse(url));
+			return new FetchResult.Page(html, finalUrl(page, url));
 		}
 	}
 }

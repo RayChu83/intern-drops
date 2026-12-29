@@ -54,7 +54,7 @@ public class DescriptionScraper {
 	}
 
 	private Description scrapeRendered(URI url) {
-		return pageRenderer.render(url) instanceof FetchResult.Page page
+		return pageRenderer.render(url, page -> read(page).map(Description::text)) instanceof FetchResult.Page page
 				? read(page).filter(found -> found.text() != null)
 						.map(found -> new Description(found.text(), DescriptionSource.BROWSER))
 						.orElse(Description.NONE)

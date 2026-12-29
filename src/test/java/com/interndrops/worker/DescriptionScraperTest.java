@@ -3,6 +3,7 @@ package com.interndrops.worker;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -32,7 +33,7 @@ class DescriptionScraperTest {
 
 	@BeforeEach
 	void nothingRendered() {
-		when(renderer.render(any())).thenReturn(new FetchResult.Refused());
+		when(renderer.render(any(), any())).thenReturn(new FetchResult.Refused());
 	}
 
 	@Test
@@ -156,7 +157,7 @@ class DescriptionScraperTest {
 	@Test
 	void passesOnATemporaryBrowserFailure() {
 		downloaded(JOB, SavedPages.html("javascript"));
-		when(renderer.render(URI.create(JOB))).thenThrow(BUSY);
+		when(renderer.render(eq(URI.create(JOB)), any())).thenThrow(BUSY);
 
 		assertThatThrownBy(() -> scraper.scrape(JOB)).isSameAs(BUSY);
 	}
@@ -183,6 +184,6 @@ class DescriptionScraperTest {
 	}
 
 	private void rendered(String html) {
-		when(renderer.render(URI.create(JOB))).thenReturn(new FetchResult.Page(html, URI.create(JOB)));
+		when(renderer.render(eq(URI.create(JOB)), any())).thenReturn(new FetchResult.Page(html, URI.create(JOB)));
 	}
 }
