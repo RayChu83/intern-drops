@@ -20,7 +20,6 @@ import software.amazon.awssdk.services.sqs.model.Message;
 import software.amazon.awssdk.services.sqs.model.MessageSystemAttributeName;
 import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
 import software.amazon.awssdk.services.sqs.model.ReceiveMessageRequest;
-import tools.jackson.databind.json.JsonMapper;
 
 /** Consumes job ids. It only deletes or delays messages; SQS moves exhausted ones to the DLQ. */
 @Component
@@ -33,28 +32,26 @@ public class QueueWorker implements SmartLifecycle {
 	private final SqsClient sqsClient;
 	private final JobEnricher enricher;
 	private final WorkerSettings settings;
-	private final JsonMapper jsonMapper;
 	private final String queueUrl;
 
 	private final List<Thread> threads = new ArrayList<>();
 	private CountDownLatch stopping;
 
-	public QueueWorker(SqsClient sqsClient, JobEnricher enricher, WorkerSettings settings, JsonMapper jsonMapper,
+	public QueueWorker(SqsClient sqsClient, JobEnricher enricher, WorkerSettings settings,
 			@Value("${jobs.queue.url}") String queueUrl) {
 		this.sqsClient = sqsClient;
 		this.enricher = enricher;
 		this.settings = settings;
-		this.jsonMapper = jsonMapper;
 		this.queueUrl = queueUrl;
 	}
 
 	@Override
 	public void start() {
-		int maxReceiveCount = maxReceiveCount();
+		requireDeadLetterQueue();
 		CountDownLatch stop = new CountDownLatch(1);
 		stopping = stop;
 		for (int i = 1; i <= settings.concurrency(); i++) {
-			Thread thread = new Thread(() -> poll(stop, maxReceiveCount), "queue-worker-" + i);
+			Thread thread = new Thread(() -> poll(stop), "queue-worker-" + i);
 			thread.setDaemon(false);
 			thread.start();
 			threads.add(thread);
@@ -83,21 +80,19 @@ public class QueueWorker implements SmartLifecycle {
 		return !threads.isEmpty();
 	}
 
-	private int maxReceiveCount() {
-		String policy = sqsClient.getQueueAttributes(GetQueueAttributesRequest.builder()
+	private void requireDeadLetterQueue() {
+		boolean hasDeadLetterQueue = sqsClient.getQueueAttributes(GetQueueAttributesRequest.builder()
 						.queueUrl(queueUrl)
 						.attributeNames(QueueAttributeName.REDRIVE_POLICY)
 						.build())
 				.attributes()
-				.get(QueueAttributeName.REDRIVE_POLICY);
-		if (policy == null) {
+				.containsKey(QueueAttributeName.REDRIVE_POLICY);
+		if (!hasDeadLetterQueue) {
 			throw new IllegalStateException(queueUrl + " has no redrive policy: configure a dead-letter queue");
 		}
-		// AWS returns the number either bare or as a string.
-		return Integer.parseInt(jsonMapper.readTree(policy).path("maxReceiveCount").asString());
 	}
 
-	private void poll(CountDownLatch stop, int maxReceiveCount) {
+	private void poll(CountDownLatch stop) {
 		ReceiveMessageRequest receive = ReceiveMessageRequest.builder()
 				.queueUrl(queueUrl)
 				.maxNumberOfMessages(1)
@@ -107,7 +102,7 @@ public class QueueWorker implements SmartLifecycle {
 				.build();
 		while (stop.getCount() > 0) {
 			try {
-				sqsClient.receiveMessage(receive).messages().forEach(message -> process(message, maxReceiveCount));
+				sqsClient.receiveMessage(receive).messages().forEach(this::process);
 			}
 			catch (RuntimeException | Error e) {
 				// Errors too: one oversized page must not silently end this thread.
@@ -122,11 +117,11 @@ public class QueueWorker implements SmartLifecycle {
 		}
 	}
 
-	private void process(Message message, int maxReceiveCount) {
+	private void process(Message message) {
 		int attempt = Integer.parseInt(
 				message.attributes().get(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT));
 		try {
-			enricher.enrich(Long.parseLong(message.body()), attempt >= maxReceiveCount);
+			enricher.enrich(Long.parseLong(message.body()));
 		}
 		catch (RuntimeException e) {
 			retryLater(message, attempt, e);

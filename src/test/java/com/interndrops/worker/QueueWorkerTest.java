@@ -19,7 +19,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.stubbing.Answer;
@@ -34,7 +33,6 @@ import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
 import software.amazon.awssdk.services.sqs.model.ReceiveMessageRequest;
 import software.amazon.awssdk.services.sqs.model.ReceiveMessageResponse;
 import software.amazon.awssdk.services.sqs.model.SendMessageRequest;
-import tools.jackson.databind.json.JsonMapper;
 
 class QueueWorkerTest {
 
@@ -42,7 +40,7 @@ class QueueWorkerTest {
 	private final JobEnricher enricher = mock(JobEnricher.class);
 	private final WorkerSettings settings = new WorkerSettings(1, Duration.ofSeconds(15), Duration.ofMinutes(3),
 			Duration.ofMinutes(1), Duration.ofHours(1));
-	private final QueueWorker worker = new QueueWorker(sqs, enricher, settings, JsonMapper.builder().build(), "queue");
+	private final QueueWorker worker = new QueueWorker(sqs, enricher, settings, "queue");
 
 	@AfterEach
 	void stop() {
@@ -55,7 +53,7 @@ class QueueWorkerTest {
 
 		verify(sqs, timeout(2000)).deleteMessage(any(DeleteMessageRequest.class));
 		InOrder order = inOrder(enricher, sqs);
-		order.verify(enricher).enrich(7, false);
+		order.verify(enricher).enrich(7);
 		order.verify(sqs).deleteMessage(DeleteMessageRequest.builder().queueUrl("queue").receiptHandle("r").build());
 	}
 
@@ -72,17 +70,9 @@ class QueueWorkerTest {
 				.build());
 	}
 
-	@ParameterizedTest
-	@ValueSource(strings = { "{\"maxReceiveCount\":3}", "{\"maxReceiveCount\":\"3\"}" })
-	void marksTheLastAttemptFromTheRedrivePolicy(String policy) {
-		start(policy, "7", 3);
-
-		verify(enricher, timeout(2000)).enrich(7, true);
-	}
-
 	@Test
 	void delaysAFailedMessageWithoutDeletingOrResending() {
-		doThrow(new RuntimeException("database down")).when(enricher).enrich(7, false);
+		doThrow(new RuntimeException("database down")).when(enricher).enrich(7);
 
 		start("7", 2);
 
@@ -93,7 +83,7 @@ class QueueWorkerTest {
 
 	@Test
 	void waitsAtLeastAsLongAsRetryAfter() {
-		doThrow(new TransientFailureException("429", Duration.ofMinutes(10))).when(enricher).enrich(7, false);
+		doThrow(new TransientFailureException("429", Duration.ofMinutes(10))).when(enricher).enrich(7);
 
 		start("7", 1);
 
@@ -151,13 +141,9 @@ class QueueWorkerTest {
 	}
 
 	private void start(String body, int receiveCount) {
-		start("{\"maxReceiveCount\":5}", body, receiveCount);
-	}
-
-	private void start(String redrivePolicy, String body, int receiveCount) {
 		when(sqs.getQueueAttributes(any(GetQueueAttributesRequest.class))).thenReturn(GetQueueAttributesResponse
 				.builder()
-				.attributes(Map.of(QueueAttributeName.REDRIVE_POLICY, redrivePolicy))
+				.attributes(Map.of(QueueAttributeName.REDRIVE_POLICY, "{\"maxReceiveCount\":5}"))
 				.build());
 		Message message = Message.builder()
 				.body(body)

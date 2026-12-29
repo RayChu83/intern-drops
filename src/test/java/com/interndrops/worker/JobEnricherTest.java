@@ -29,7 +29,7 @@ class JobEnricherTest {
 		job(false);
 		when(scraper.scrape(APPLY)).thenReturn(Optional.of("text"));
 
-		enricher.enrich(1, false);
+		enricher.enrich(1);
 
 		verify(repository).save(1, "text");
 	}
@@ -38,7 +38,7 @@ class JobEnricherTest {
 	void keepsAMissingJobForTheDeadLetterQueue() {
 		when(repository.find(1)).thenReturn(Optional.empty());
 
-		assertThatThrownBy(() -> enricher.enrich(1, true)).isInstanceOf(IllegalStateException.class);
+		assertThatThrownBy(() -> enricher.enrich(1)).isInstanceOf(IllegalStateException.class);
 		verifyNoInteractions(scraper);
 	}
 
@@ -46,7 +46,7 @@ class JobEnricherTest {
 	void doesNothingForAFinishedJob() {
 		job(true);
 
-		enricher.enrich(1, false);
+		enricher.enrich(1);
 
 		verifyNoInteractions(scraper);
 		verify(repository, never()).save(anyLong(), any());
@@ -57,16 +57,7 @@ class JobEnricherTest {
 		job(false);
 		when(scraper.scrape(APPLY)).thenThrow(busy);
 
-		assertThatThrownBy(() -> enricher.enrich(1, false)).isSameAs(busy);
-		verify(repository, never()).save(anyLong(), any());
-	}
-
-	@Test
-	void keepsFailingTransientlyOnTheLastAttempt() {
-		job(false);
-		when(scraper.scrape(APPLY)).thenThrow(busy);
-
-		assertThatThrownBy(() -> enricher.enrich(1, true)).isSameAs(busy);
+		assertThatThrownBy(() -> enricher.enrich(1)).isSameAs(busy);
 		verify(repository, never()).save(anyLong(), any());
 	}
 
@@ -74,7 +65,7 @@ class JobEnricherTest {
 	void finishesWithoutADescriptionWhenNothingMatches() {
 		job(false);
 
-		enricher.enrich(1, false);
+		enricher.enrich(1);
 
 		verify(repository).save(1, null);
 	}
