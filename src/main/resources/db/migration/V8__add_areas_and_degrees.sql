@@ -1,0 +1,3 @@
+ALTER TABLE jobs
+    ADD COLUMN areas TEXT[],
+    ADD COLUMN degrees TEXT[] NOT NULL DEFAULT '{}';

@@ -11,5 +11,7 @@ public record Job(
 		List<String> locations,
 		String sponsorship,
 		List<String> terms,
-		Instant postedAt) {
+		List<Degree> degrees,
+		Instant postedAt,
+		boolean open) {
 }

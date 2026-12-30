@@ -58,14 +58,16 @@ public class SimplifyJobSource implements JobSource {
 		if (response.getStatusCode().isSameCodeAs(HttpStatus.NOT_MODIFIED)) {
 			return;
 		}
-		List<Listing> listings = jsonMapper.readValue(response.getBody(), new TypeReference<List<Listing>>() {
-		});
-		List<Job> jobs = listings.stream()
-				.filter(listing -> listing.active() && listing.isVisible())
+		save.accept(parse(response.getBody()));
+		etag = response.getHeaders().getETag();
+	}
+
+	// Closed listings are kept so that jobs saved earlier can still learn their degrees.
+	List<Job> parse(String json) {
+		return jsonMapper.readValue(json, new TypeReference<List<Listing>>() {
+		}).stream()
 				.map(SimplifyJobSource::toJob)
 				.toList();
-		save.accept(jobs);
-		etag = response.getHeaders().getETag();
 	}
 
 	private static Job toJob(Listing listing) {
@@ -77,7 +79,32 @@ public class SimplifyJobSource implements JobSource {
 				listing.locations(),
 				"Other".equals(listing.sponsorship()) ? null : listing.sponsorship(),
 				listing.terms(),
-				Instant.ofEpochSecond(listing.datePosted()));
+				toDegrees(listing.degrees()),
+				Instant.ofEpochSecond(listing.datePosted()),
+				listing.active() && listing.isVisible());
+	}
+
+	private static List<Degree> toDegrees(List<String> degrees) {
+		if (degrees == null) {
+			return List.of();
+		}
+		return degrees.stream()
+				// "Incomplete" means the degree is not known, so it is not a requirement.
+				.filter(degree -> degree != null && !degree.equals("Incomplete"))
+				.map(SimplifyJobSource::toDegree)
+				.distinct()
+				.toList();
+	}
+
+	private static Degree toDegree(String degree) {
+		return switch (degree) {
+			case "Associate's" -> Degree.ASSOCIATES;
+			case "Bachelor's" -> Degree.BACHELORS;
+			case "Master's" -> Degree.MASTERS;
+			case "MBA" -> Degree.MBA;
+			case "PhD" -> Degree.PHD;
+			default -> Degree.OTHER;
+		};
 	}
 
 	private static Category toCategory(String category) {
@@ -99,6 +126,7 @@ public class SimplifyJobSource implements JobSource {
 			List<String> locations,
 			String sponsorship,
 			List<String> terms,
+			List<String> degrees,
 			@JsonProperty("date_posted") long datePosted,
 			boolean active,
 			@JsonProperty("is_visible") boolean isVisible) {

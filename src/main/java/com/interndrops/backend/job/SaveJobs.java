@@ -21,6 +21,7 @@ public class SaveJobs {
 
 	@Scheduled(fixedDelay = 15, timeUnit = TimeUnit.MINUTES)
 	public void run() {
+		System.out.println("Filled areas for " + jobRepository.fillAreas() + " jobs");
 		jobSource.fetch(jobs -> System.out.println("Saved " + jobRepository.saveNew(jobSource.name(), jobs) + " new jobs"));
 		queueJobs();
 	}
