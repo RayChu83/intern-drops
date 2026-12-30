@@ -20,11 +20,14 @@ public class DescriptionScraper {
 	private static final Logger log = LoggerFactory.getLogger(DescriptionScraper.class);
 
 	private final GreenhouseApi greenhouseApi;
+	private final RipplingApi ripplingApi;
 	private final PageFetcher pageFetcher;
 	private final PageRenderer pageRenderer;
 
-	public DescriptionScraper(GreenhouseApi greenhouseApi, PageFetcher pageFetcher, PageRenderer pageRenderer) {
+	public DescriptionScraper(GreenhouseApi greenhouseApi, RipplingApi ripplingApi, PageFetcher pageFetcher,
+			PageRenderer pageRenderer) {
 		this.greenhouseApi = greenhouseApi;
+		this.ripplingApi = ripplingApi;
 		this.pageFetcher = pageFetcher;
 		this.pageRenderer = pageRenderer;
 	}
@@ -32,7 +35,9 @@ public class DescriptionScraper {
 	public Description scrape(String applyUrl) {
 		return PageFetcher.httpUri(applyUrl)
 				.map(DescriptionScraper::withoutLeverApply)
-				.map(url -> greenhouseApi.describe(url).orElseGet(() -> scrapePage(url)))
+				.map(url -> greenhouseApi.describe(url)
+						.or(() -> ripplingApi.describe(url))
+						.orElseGet(() -> scrapePage(url)))
 				.orElse(Description.NONE);
 	}
 

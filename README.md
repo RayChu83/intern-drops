@@ -15,6 +15,7 @@ The worker takes job ids from the queue and saves a description from each job's 
 | Step | `description_source` |
 | --- | --- |
 | Greenhouse API, for `greenhouse.io` links | `greenhouse` |
+| Rippling API, for `rippling.com` job links. A job the API does not have moves on to the next step. A refusal stops with `none` | `rippling` |
 | JobPosting data in the page (JSON-LD, then microdata) | `labeled` |
 | Text of the page | `page_text` |
 | The same two checks after rendering the page in headless Chromium, also used when the download times out or gets a server error | `browser` |

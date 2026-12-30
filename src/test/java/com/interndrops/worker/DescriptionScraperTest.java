@@ -29,11 +29,23 @@ class DescriptionScraperTest {
 	private final PageFetcher fetcher = mock(PageFetcher.class);
 	private final PageRenderer renderer = mock(PageRenderer.class);
 	private final DescriptionScraper scraper = new DescriptionScraper(
-			new GreenhouseApi(fetcher, JsonMapper.builder().build()), fetcher, renderer);
+			new GreenhouseApi(fetcher, JsonMapper.builder().build()),
+			new RipplingApi(fetcher, JsonMapper.builder().build()), fetcher, renderer);
 
 	@BeforeEach
 	void nothingRendered() {
 		when(renderer.render(any(), any())).thenReturn(new FetchResult.Refused());
+	}
+
+	@Test
+	void triesThePageWhenRipplingDoesNotHaveTheJob() {
+		String job = "https://ats.rippling.com/acme/jobs/7acccfe9-1876-46a5-b8d3-c83fd0451cbe";
+		when(fetcher.fetch(URI.create(
+				"https://api.rippling.com/platform/api/ats/v1/board/acme/jobs/7acccfe9-1876-46a5-b8d3-c83fd0451cbe")))
+				.thenReturn(new FetchResult.Gone());
+		downloaded(job, SavedPages.html("jsonld"));
+
+		assertThat(scraper.scrape(job).source()).isEqualTo(DescriptionSource.LABELED);
 	}
 
 	@Test
