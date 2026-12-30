@@ -37,6 +37,18 @@ public class JobRepository {
 
 	private static final String FILL_AREAS = "UPDATE jobs SET areas = ? WHERE id = ?";
 
+	// A job that does not state a field passes the filter on it.
+	private static final String SELECT_RECENT = """
+			SELECT id, apply_url, company, title, category, locations, areas, degrees, terms, posted_at
+			FROM jobs
+			WHERE (cardinality(?::text[]) = 0 OR category IS NULL OR category = 'OTHER' OR category = ANY (?::text[]))
+				AND (cardinality(?::text[]) = 0 OR areas IS NULL OR areas = '{}' OR areas && ?::text[])
+				AND (cardinality(?::text[]) = 0 OR degrees = '{}' OR degrees && ?::text[])
+				AND (cardinality(?::text[]) = 0 OR terms <@ '{N/A}' OR terms && ?::text[])
+			ORDER BY posted_at DESC NULLS LAST, id DESC
+			LIMIT 25
+			""";
+
 	private final JdbcTemplate jdbcTemplate;
 
 	public JobRepository(JdbcTemplate jdbcTemplate) {
@@ -77,6 +89,30 @@ public class JobRepository {
 				row.getLong("id") });
 		jdbcTemplate.batchUpdate(FILL_AREAS, updates);
 		return updates.size();
+	}
+
+	public List<JobView> findRecent(JobFilter filter) {
+		return jdbcTemplate.query(SELECT_RECENT, statement -> {
+			int parameter = 1;
+			for (List<?> values : List.of(filter.categories(), filter.areas(), filter.degrees(), filter.terms())) {
+				Array array = textArray(statement.getConnection(), values);
+				statement.setArray(parameter++, array);
+				statement.setArray(parameter++, array);
+			}
+		}, (row, index) -> {
+			Timestamp postedAt = row.getTimestamp("posted_at");
+			return new JobView(
+					row.getLong("id"),
+					row.getString("apply_url"),
+					row.getString("company"),
+					row.getString("title"),
+					row.getString("category"),
+					strings(row, "locations"),
+					strings(row, "areas"),
+					strings(row, "degrees"),
+					strings(row, "terms"),
+					postedAt == null ? null : postedAt.toInstant());
+		});
 	}
 
 	public List<Long> findUnqueuedIds() {

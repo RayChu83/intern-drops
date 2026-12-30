@@ -8,6 +8,37 @@ Combination of strict job filters and taste profiles to personalize job recommen
 
 Note. Hold off on Instagram stories as there is no straight forward path on implementation. For now GitHub repositories for jobs can be sufficient.
 
+## QUERY /jobs
+
+Returns the 25 most recently posted jobs that match your filters. It uses the HTTP `QUERY` method with a JSON body.
+
+| Field | Accepted values |
+| --- | --- |
+| `categories` | `SOFTWARE`, `AI_ML_DATA`, `HARDWARE`, `PRODUCT`, `QUANT`, `OTHER` |
+| `areas` | `NYC`, `SF_BAY`, `SEATTLE`, `BOSTON`, `LOS_ANGELES`, `OTHER_US`, `REMOTE_US`, `OUTSIDE_US` |
+| `degrees` | `ASSOCIATES`, `BACHELORS`, `MASTERS`, `MBA`, `PHD`, `OTHER` |
+| `terms` | `Spring`, `Summer`, `Fall` or `Winter` and a year, such as `Summer 2027` |
+
+```sh
+curl -X QUERY http://localhost:8080/jobs \
+  -H 'Content-Type: application/json' \
+  -d '{"categories": ["SOFTWARE"], "areas": ["NYC", "REMOTE_US"], "degrees": ["BACHELORS"], "terms": ["Summer 2027"]}'
+```
+
+The rules for matching are:
+
+- A job needs one of the values in each field you filter on.
+- Leave a field out, or send it empty, to not filter on it. `{}` returns the newest 25 jobs.
+- A job that does not state something still passes that filter. This covers no areas, no degrees, no term (or `N/A`) and the category `OTHER`. A location spelling that is not recognized gives the job no areas, and the degree `Incomplete` counts as no degree.
+- The newest jobs come first. Jobs with no posting date come last.
+- Saved jobs stay in the results after the posting closes.
+
+A bad value or an unknown field gets a `400` that says what was wrong.
+
+The areas come from the tables in `Areas.java`. Saved jobs keep the areas they were given. After you change the tables, run `UPDATE jobs SET areas = NULL` and the back-end fills them in again on its next run.
+
+Degrees for jobs saved earlier are filled in when the back-end next downloads the job list. It does so on its first run after a restart.
+
 ## Scraping worker
 
 The worker takes job ids from the queue and saves a description from each job's `apply_url`. It tries these steps in order and stops at the first one that finds a description. The `description_source` column says which one did.
