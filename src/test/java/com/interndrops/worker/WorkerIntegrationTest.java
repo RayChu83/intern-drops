@@ -3,18 +3,28 @@ package com.interndrops.worker;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
 import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
+import com.sun.net.httpserver.HttpExchange;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -39,10 +49,12 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.sqs.SqsClient;
 import software.amazon.awssdk.services.sqs.model.Message;
 import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
+import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(classes = WorkerApplication.class, webEnvironment = SpringBootTest.WebEnvironment.NONE,
 		properties = { "worker.request-timeout=1s", "worker.browser-timeout=10s", "worker.visibility-timeout=30s",
-				"worker.backoff-base=1s", "worker.backoff-max=1s" })
+				"worker.backoff-base=1s", "worker.backoff-max=1s",
+				"worker.embedding.interval=100ms", "worker.embedding.model=test-model" })
 @ActiveProfiles("worker")
 @Import(WorkerIntegrationTest.LocalSqs.class)
 @DirtiesContext
@@ -57,6 +69,10 @@ class WorkerIntegrationTest {
 			.waitingFor(Wait.forListeningPort());
 
 	private static final TestSite site = new TestSite();
+	private static final TestSite ollama = new TestSite();
+
+	/** Every text the fake Ollama was asked about. */
+	private static final Queue<String> asked = new ConcurrentLinkedQueue<>();
 
 	private static String queueUrl;
 	private static String deadLetterUrl;
@@ -93,6 +109,7 @@ class WorkerIntegrationTest {
 	@DynamicPropertySource
 	static void queue(DynamicPropertyRegistry registry) {
 		registry.add("jobs.queue.url", () -> queueUrl);
+		registry.add("worker.embedding.url", () -> ollama.url(""));
 	}
 
 	@AfterAll
@@ -106,6 +123,7 @@ class WorkerIntegrationTest {
 		}
 		stopping.join();
 		site.close();
+		ollama.close();
 	}
 
 	@Autowired
@@ -113,6 +131,11 @@ class WorkerIntegrationTest {
 
 	@Autowired
 	SqsClient sqs;
+
+	@BeforeEach
+	void ollamaWorks() {
+		ollama(WorkerIntegrationTest::answerVector);
+	}
 
 	@Test
 	void savesTheDescriptionOnceAndEmptiesTheQueue() {
@@ -204,6 +227,7 @@ class WorkerIntegrationTest {
 		assertThat(row(id).get("failed_at")).isNotNull();
 		// Three attempts, each a download and then the browser.
 		assertThat(hits("/down")).isEqualTo(6);
+		awaitVectorOf(id, "Intern\nAcme");
 	}
 
 	@Test
@@ -226,14 +250,226 @@ class WorkerIntegrationTest {
 				.isInstanceOf(DataIntegrityViolationException.class);
 	}
 
+	@Test
+	void givesAQueuedJobAVectorOnce() {
+		long id = insert(site.page("/queued", SavedPages.html("jsonld")), "Queued");
+		jdbc.update("UPDATE jobs SET locations = '{Berlin,NYC}' WHERE id = ?", id);
+
+		send(id);
+		awaitEmptyQueue();
+		await(() -> vectorLength(id) != null);
+		Map<String, Object> first = embedding(id);
+		send(id);
+		awaitEmptyQueue();
+
+		String text = asked("Queued").getLast();
+		assertThat(text).startsWith("Queued\nAcme\nBerlin, NYC\n").contains("Telemetry team");
+		assertThat(vectorLength(id)).isEqualTo(text.length());
+		assertThat(first).containsEntry("embedding_model", "test-model");
+		assertThat(first.get("embedding_requested_at")).isNotNull();
+		assertThat(embedding(id)).isEqualTo(first);
+	}
+
+	@Test
+	void leavesAJobThatNeverCameThroughTheQueueAlone() {
+		long old = insert(URI.create("old"), "Old");
+		makeNewest(old);
+
+		// The loop goes newest first, so it would reach the old job before this one.
+		awaitVectorOf(insertWaiting("After old").getFirst(), "After old\nAcme");
+
+		assertThat(asked("Old")).isEmpty();
+		assertThat(embedding(old)).containsEntry("embedding", null).containsEntry("embedding_requested_at", null);
+	}
+
+	@Test
+	void usesTheTitleCompanyAndLocationsOfAJobWithoutADescription() {
+		long id = insert(site.page("/no-description", SavedPages.html("javascript-empty")), "Undescribed");
+		jdbc.update("UPDATE jobs SET locations = '{Berlin,NYC}' WHERE id = ?", id);
+
+		send(id);
+		awaitEmptyQueue();
+
+		awaitVectorOf(id, "Undescribed\nAcme\nBerlin, NYC");
+	}
+
+	@Test
+	void cutsALongTextWithoutSplittingACharacter() {
+		long id = insert(URI.create("long"), "Long");
+
+		jdbc.update("UPDATE jobs SET description = repeat('😀', 9000), embedding_requested_at = now() WHERE id = ?", id);
+
+		awaitVectorOf(id, "Long\nAcme\n" + "😀".repeat(8000 - "Long\nAcme\n".length()));
+	}
+
+	@Test
+	void savesDescriptionsDuringAnOutageAndVectorsAfterIt() {
+		ollama(WorkerIntegrationTest::answerBusy);
+		long id = insert(site.page("/outage", SavedPages.html("jsonld")), "Outage");
+
+		send(id);
+		awaitEmptyQueue();
+		await(() -> asked("Outage").stream().filter(text -> text.contains("Telemetry team")).count() >= 2);
+
+		assertThat(row(id).get("description")).asString().contains("Telemetry team");
+		assertThat(embedding(id)).containsEntry("embedding", null);
+		ollama(WorkerIntegrationTest::answerVector);
+		awaitVectorOf(id, asked("Outage").getLast());
+	}
+
+	@Test
+	void stopsAPassWhenOllamaIsUnavailable() {
+		ollama(WorkerIntegrationTest::answerBusy);
+		List<Long> ids = insertWaiting("Second in line", "First in line");
+
+		await(() -> asked("First in line").size() >= 2);
+
+		assertThat(asked("Second in line")).isEmpty();
+		ollama(WorkerIntegrationTest::answerVector);
+		awaitVectorOf(ids.getFirst(), "Second in line\nAcme");
+	}
+
+	@Test
+	void skipsABadJobAndTriesItAgainLater() {
+		ollama((exchange, text) -> {
+			if (text.startsWith("Bad")) {
+				TestSite.answer(exchange, 500, "application/json", "{\"error\":\"bad text\"}");
+			}
+			else {
+				answerVector(exchange, text);
+			}
+		});
+		List<Long> ids = insertWaiting("Good behind", "Bad", "Good ahead");
+
+		awaitVectorOf(ids.get(0), "Good behind\nAcme");
+		awaitVectorOf(ids.get(2), "Good ahead\nAcme");
+
+		assertThat(embedding(ids.get(1))).containsEntry("embedding", null);
+		ollama(WorkerIntegrationTest::answerVector);
+		awaitVectorOf(ids.get(1), "Bad\nAcme");
+	}
+
+	@Test
+	void dropsAVectorWhenTheDescriptionArrivesDuringEmbedding() {
+		CountDownLatch embedding = new CountDownLatch(1);
+		long id = insert(site.on("/during", exchange -> {
+			embedding.await(10, TimeUnit.SECONDS);
+			TestSite.answer(exchange, 200, "text/html", SavedPages.html("jsonld"));
+		}), "During");
+		ollama((exchange, text) -> {
+			if (text.equals("During\nAcme")) {
+				embedding.countDown();
+				await(() -> row(id).get("enriched_at") != null);
+			}
+			answerVector(exchange, text);
+		});
+
+		send(id);
+		awaitEmptyQueue();
+		await(() -> vectorLength(id) != null);
+
+		assertThat(asked("During").getFirst()).isEqualTo("During\nAcme");
+		assertThat(asked("During").getLast()).contains("Telemetry team");
+		assertThat(vectorLength(id)).isEqualTo(asked("During").getLast().length());
+	}
+
+	@Test
+	void replacesTheVectorWhenTheDescriptionArrivesLater() {
+		long id = insertWaiting("Later").getFirst();
+		awaitVectorOf(id, "Later\nAcme");
+		String page = site.page("/later", SavedPages.html("jsonld")).toString();
+		jdbc.update("UPDATE jobs SET apply_url = ? WHERE id = ?", page, id);
+
+		send(id);
+		awaitEmptyQueue();
+		await(() -> vectorLength(id) != null);
+
+		assertThat(asked("Later").getLast()).contains("Telemetry team");
+		assertThat(vectorLength(id)).isEqualTo(asked("Later").getLast().length());
+	}
+
+	@Test
+	void aSecondPassChangesNothing() {
+		long id = insertWaiting("Settled").getFirst();
+		awaitVectorOf(id, "Settled\nAcme");
+		Map<String, Object> first = embedding(id);
+		makeNewest(id);
+
+		// The loop goes newest first, so it would reach the settled job before this one.
+		awaitVectorOf(insertWaiting("After settled").getFirst(), "After settled\nAcme");
+
+		assertThat(asked("Settled")).hasSize(1);
+		assertThat(embedding(id)).isEqualTo(first);
+	}
+
+	private interface Answer {
+		void to(HttpExchange exchange, String text) throws IOException, InterruptedException;
+	}
+
+	private static void ollama(Answer answer) {
+		ollama.on("/api/embed", exchange -> {
+			String text = JsonMapper.shared().readTree(exchange.getRequestBody().readAllBytes()).get("input").asString();
+			asked.add(text);
+			answer.to(exchange, text);
+		});
+	}
+
+	/** Starts with the length of the text, so that a test can tell which text a saved vector came from. */
+	private static void answerVector(HttpExchange exchange, String text) throws IOException {
+		float[] vector = new float[1024];
+		vector[0] = text.length();
+		TestSite.answer(exchange, 200, "application/json", "{\"embeddings\":[" + Arrays.toString(vector) + "]}");
+	}
+
+	private static void answerBusy(HttpExchange exchange, String text) throws IOException {
+		TestSite.answer(exchange, 503, "application/json", "{\"error\":\"busy\"}");
+	}
+
+	private static List<String> asked(String title) {
+		return asked.stream().filter(text -> text.startsWith(title + "\n")).toList();
+	}
+
+	/** One statement, so that no pass sees only some of the jobs. The last one is the newest. */
+	private List<Long> insertWaiting(String... titles) {
+		String rows = String.join(", ", Collections.nCopies(titles.length, "(?, 'Acme', ?, 'test', now())"));
+		Object[] values = Arrays.stream(titles).flatMap(title -> Stream.of(title, title)).toArray();
+		return jdbc.queryForList("INSERT INTO jobs (apply_url, company, title, source, embedding_requested_at) VALUES "
+				+ rows + " RETURNING id", Long.class, values);
+	}
+
+	private void makeNewest(long id) {
+		jdbc.update("UPDATE jobs SET posted_at = now() WHERE id = ?", id);
+	}
+
+	private Map<String, Object> embedding(long id) {
+		return jdbc.queryForMap("""
+				SELECT embedding::text AS embedding, embedding_model, embedding_requested_at FROM jobs WHERE id = ?
+				""", id);
+	}
+
+	/** The length of the text that the saved vector came from, or null without a vector. */
+	private Integer vectorLength(long id) {
+		return jdbc.queryForObject("SELECT (embedding::real[])[1]::int FROM jobs WHERE id = ?", Integer.class, id);
+	}
+
+	private void awaitVectorOf(long id, String text) {
+		await(() -> vectorLength(id) != null);
+		assertThat(asked).contains(text);
+		assertThat(vectorLength(id)).isEqualTo(text.length());
+	}
+
 	private static long hits(String path) {
 		return site.requests().stream().filter(path::equals).count();
 	}
 
 	private long insert(URI url) {
+		return insert(url, "Intern");
+	}
+
+	private long insert(URI url, String title) {
 		return jdbc.queryForObject("""
-				INSERT INTO jobs (apply_url, company, title, source) VALUES (?, 'Acme', 'Intern', 'test') RETURNING id
-				""", Long.class, url.toString());
+				INSERT INTO jobs (apply_url, company, title, source) VALUES (?, 'Acme', ?, 'test') RETURNING id
+				""", Long.class, url.toString(), title);
 	}
 
 	private Map<String, Object> row(long id) {

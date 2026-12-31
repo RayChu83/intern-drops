@@ -19,6 +19,7 @@ public class JobEnricher {
 
 	/** Returning means the job is finished and its message can be deleted. Throwing means retry. */
 	public void enrich(long jobId) {
+		repository.requestEmbedding(jobId);
 		// A missing row may mean the worker points at the wrong database, so keep the message.
 		JobPosting job = repository.find(jobId)
 				.orElseThrow(() -> new IllegalStateException("No job " + jobId));
