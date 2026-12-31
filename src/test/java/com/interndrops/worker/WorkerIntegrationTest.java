@@ -32,6 +32,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
@@ -48,7 +49,8 @@ import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
 class WorkerIntegrationTest {
 
 	@ServiceConnection
-	static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:latest");
+	static final PostgreSQLContainer postgres = new PostgreSQLContainer(
+			DockerImageName.parse("pgvector/pgvector:1.0.0-pg19-trixie").asCompatibleSubstituteFor("postgres"));
 
 	static final GenericContainer<?> elasticmq = new GenericContainer<>("softwaremill/elasticmq-native:latest")
 			.withExposedPorts(9324)
