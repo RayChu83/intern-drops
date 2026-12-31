@@ -8,34 +8,56 @@ Combination of strict job filters and taste profiles to personalize job recommen
 
 Note. Hold off on Instagram stories as there is no straight forward path on implementation. For now GitHub repositories for jobs can be sufficient.
 
-## QUERY /jobs
+## GET /jobs
 
-Returns the 25 most recently posted jobs that match your filters. It uses the HTTP `QUERY` method with a JSON body.
+Returns up to 25 open jobs that match your filters, newest first. All parameters are optional.
 
-| Field | Accepted values |
+| Parameter | Accepted values |
 | --- | --- |
 | `categories` | `SOFTWARE`, `AI_ML_DATA`, `HARDWARE`, `PRODUCT`, `QUANT`, `OTHER` |
-| `areas` | `NYC`, `SF_BAY`, `SEATTLE`, `BOSTON`, `LOS_ANGELES`, `OTHER_US`, `REMOTE_US`, `OUTSIDE_US` |
+| `areas` | A state code such as `NY` or `CA` (all 50), `DC`, `PR`, `VI`, `US`, `REMOTE` or `OTHER` (outside the US) |
 | `degrees` | `ASSOCIATES`, `BACHELORS`, `MASTERS`, `MBA`, `PHD`, `OTHER` |
 | `terms` | `Spring`, `Summer`, `Fall` or `Winter` and a year, such as `Summer 2027` |
+| `after` | The `id` of the last job you got, to get the next 25 |
+
+Give several values as `areas=NY,REMOTE` or `areas=NY&areas=REMOTE`.
 
 ```sh
-curl -X QUERY http://localhost:8080/jobs \
-  -H 'Content-Type: application/json' \
-  -d '{"categories": ["SOFTWARE"], "areas": ["NYC", "REMOTE_US"], "degrees": ["BACHELORS"], "terms": ["Summer 2027"]}'
+curl 'http://localhost:8080/jobs?categories=SOFTWARE&areas=NY,REMOTE&degrees=BACHELORS&terms=Summer+2027'
 ```
 
 The rules for matching are:
 
 - A job needs one of the values in each field you filter on.
-- Leave a field out, or send it empty, to not filter on it. `{}` returns the newest 25 jobs.
+- Leave a field out, or send it empty, to not filter on it. `/jobs` alone returns the newest 25 jobs.
 - A job that does not state something still passes that filter. This covers no areas, no degrees, no term (or `N/A`) and the category `OTHER`. A location spelling that is not recognized gives the job no areas, and the degree `Incomplete` counts as no degree.
 - The newest jobs come first. Jobs with no posting date come last.
-- Saved jobs stay in the results after the posting closes.
+- A job leaves the results when the job list marks it closed, and comes back if it reopens. A job that is removed from the list altogether stays.
 
-A bad value or an unknown field gets a `400` that says what was wrong.
+Each job is tagged with what its locations say: `Chicago, IL` is `IL`, `NYC` is `NY`, `San Jose, CA` is `CA`, `United States` is `US` and US remote is `REMOTE`. There are no city or metro tags. `United States` is dropped when the job also lists a US place or US remote. A search also matches wider jobs:
 
-The areas come from the tables in `Areas.java`. Saved jobs keep the areas they were given. After you change the tables, run `UPDATE jobs SET areas = NULL` and the back-end fills them in again on its next run.
+| You pick | Jobs with these tags match |
+| --- | --- |
+| A state, `DC`, `PR` or `VI` | Your pick and `US` |
+| `REMOTE` | `REMOTE` and `US` |
+| `US` | `US`, every state, `DC`, `PR`, `VI` and `REMOTE` |
+| `OTHER` | `OTHER` |
+
+A bad value or an unknown parameter gets a `400` that says what was wrong.
+
+Some codes are both a state and a country, such as `CA`, `DE` and `IN`. The rules use the rest of the location to decide:
+
+| Location | Tag | Reason |
+| --- | --- | --- |
+| `San Francisco, CA, US` | `CA` | It names the US |
+| `Toronto, ON, CA` | `OTHER` | `ON` is a Canadian province |
+| `Berlin, DE` | `OTHER` | Berlin is a known city in Germany |
+| `Wilmington, DE` | `DE` | No known city in Germany has this name |
+| `Richmond, CA` | None | California and Canada both have a Richmond |
+
+The known cities are in `foreign-cities.tsv`, which covers cities of about 15,000 people or more. A smaller foreign town written as `Town, DE` still gets the state. The list is built by `scripts/foreign_cities.py` from [GeoNames](https://www.geonames.org/) data, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+The areas come from the rules in `Areas.java`. The back-end logs each location it cannot read when it first saves or retags a job. If a later listing for the same job has a location it can read, that location replaces the unreadable one. When the back-end starts, it reads every saved job's locations again. After you change the rules, restart it with the new code.
 
 Degrees for jobs saved earlier are filled in when the back-end next downloads the job list. It does so on its first run after a restart.
 

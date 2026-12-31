@@ -1,30 +1,37 @@
 package com.interndrops.backend.job;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumSet;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public final class Areas {
 
-	// Spellings the feed uses that are not "City, ST".
-	private static final Map<String, Area> SHORTHAND = Map.ofEntries(
-			Map.entry("NYC", Area.NYC),
-			Map.entry("Manhattan, NYC", Area.NYC),
-			Map.entry("Long Island, New York", Area.NYC),
-			Map.entry("SF", Area.SF_BAY),
-			Map.entry("South SF", Area.SF_BAY),
-			Map.entry("LA", Area.LOS_ANGELES),
-			Map.entry("Remote", Area.REMOTE_US),
-			Map.entry("Remote in USA", Area.REMOTE_US),
-			Map.entry("Remote in US", Area.REMOTE_US),
-			Map.entry("U.S. Virgin Islands", Area.OTHER_US));
+	// Every key below, and every location before it is looked up, is in the form normalize() returns.
 
-	private static final Map<String, String> STATE_CODES = stateCodes("""
+	private static final Map<String, Area> SHORTHAND = Map.of(
+			"nyc", Area.NY,
+			"manhattan, nyc", Area.NY,
+			"sf", Area.CA,
+			"south sf", Area.CA,
+			// Los Angeles. Louisiana only appears as "City, LA".
+			"la", Area.CA,
+			"remote", Area.REMOTE);
+
+	private static final Set<String> UNITED_STATES = Set.of("us", "usa", "united states", "united states of america");
+
+	private static final Map<String, Area> STATE_NAMES = stateNames("""
 			Alabama=AL, Alaska=AK, Arizona=AZ, Arkansas=AR, California=CA, Colorado=CO, Connecticut=CT,
 			Delaware=DE, District of Columbia=DC, Florida=FL, Georgia=GA, Hawaii=HI, Idaho=ID, Illinois=IL,
 			Indiana=IN, Iowa=IA, Kansas=KS, Kentucky=KY, Louisiana=LA, Maine=ME, Maryland=MD, Massachusetts=MA,
@@ -32,174 +39,171 @@ public final class Areas {
 			New Hampshire=NH, New Jersey=NJ, New Mexico=NM, New York=NY, North Carolina=NC, North Dakota=ND,
 			Ohio=OH, Oklahoma=OK, Oregon=OR, Pennsylvania=PA, Puerto Rico=PR, Rhode Island=RI,
 			South Carolina=SC, South Dakota=SD, Tennessee=TN, Texas=TX, Utah=UT, Vermont=VT, Virginia=VA,
-			Washington=WA, West Virginia=WV, Wisconsin=WI, Wyoming=WY""");
+			Washington=WA, West Virginia=WV, Wisconsin=WI, Wyoming=WY, U.S. Virgin Islands=VI""");
 
-	// A state named on its own could be anywhere in it. States not listed here are only OTHER_US.
-	private static final Map<String, Set<Area>> WHOLE_STATE = Map.of(
-			"CA", EnumSet.of(Area.SF_BAY, Area.LOS_ANGELES, Area.OTHER_US),
-			"NY", EnumSet.of(Area.NYC, Area.OTHER_US),
-			"NJ", EnumSet.of(Area.NYC, Area.OTHER_US),
-			"MA", EnumSet.of(Area.BOSTON, Area.OTHER_US),
-			"NH", EnumSet.of(Area.BOSTON, Area.OTHER_US),
-			"WA", EnumSet.of(Area.SEATTLE, Area.OTHER_US));
+	private static final Map<String, Area> STATE_CODES = STATE_NAMES.values().stream()
+			.collect(Collectors.toUnmodifiableMap(state -> normalize(state.name()), state -> state));
 
-	// The feed ends a foreign location with its country, or names the country alone.
-	private static final Set<String> FOREIGN_COUNTRIES = foreignCountries();
+	private static final Map<String, String> COUNTRY_CODES = countryCodes();
 
-	// Keyed by "City, ST", because the same city name exists in many states.
-	private static final Map<String, Area> METRO_CITIES = metroCities();
+	private static final Set<String> COUNTRY_NAMES = countryNames();
+
+	private static final Set<String> CANADIAN_PROVINCES = Set.of(
+			"on", "bc", "qc", "ab", "mb", "sk", "ns", "nb", "nl", "pe", "yt", "nt", "nu",
+			"ontario", "british columbia", "quebec", "alberta", "manitoba", "saskatchewan", "nova scotia",
+			"new brunswick", "newfoundland and labrador", "prince edward island", "yukon",
+			"northwest territories", "nunavut");
+
+	// Cities in the countries that share a code or name with a state, keyed like "berlin, de".
+	// True when that state has a place of the same name.
+	private static final Map<String, Boolean> FOREIGN_CITIES = foreignCities();
 
 	private Areas() {
 	}
 
-	public static Set<Area> of(List<String> locations) {
+	public record Reading(Set<Area> areas, List<String> unreadable) {
+	}
+
+	public static Reading read(List<String> locations) {
 		Set<Area> areas = EnumSet.noneOf(Area.class);
-		boolean unitedStates = false;
-		for (String location : locations) {
-			if (location == null || location.isBlank()) {
-				continue;
-			}
-			String name = location.strip();
-			if (name.equals("United States")) {
-				unitedStates = true;
+		List<String> unreadable = new ArrayList<>();
+		for (String location : stated(locations)) {
+			Area area = ofOne(normalize(location));
+			if (area == null) {
+				unreadable.add(location);
 			} else {
-				Set<Area> found = ofOne(name);
-				// One location we cannot place makes the whole job unstated, so no area filter hides it.
-				if (found.isEmpty()) {
-					return found;
-				}
-				areas.addAll(found);
+				areas.add(area);
 			}
+		}
+		// One location we cannot place makes the whole job unstated, so no area filter hides it.
+		if (!unreadable.isEmpty()) {
+			areas.clear();
 		}
 		// "United States" next to a specific US place adds nothing, so it only counts on its own.
-		if (unitedStates && areas.stream().allMatch(area -> area == Area.OUTSIDE_US)) {
-			areas.addAll(EnumSet.complementOf(EnumSet.of(Area.OUTSIDE_US)));
+		if (areas.stream().anyMatch(area -> area != Area.US && area != Area.OTHER)) {
+			areas.remove(Area.US);
 		}
-		return areas;
+		return new Reading(areas, unreadable);
 	}
 
-	private static Set<Area> ofOne(String location) {
-		Area shorthand = SHORTHAND.get(location);
-		if (shorthand != null) {
-			return EnumSet.of(shorthand);
-		}
-		String stateCode = STATE_CODES.get(location);
-		if (stateCode != null) {
-			return WHOLE_STATE.getOrDefault(stateCode, EnumSet.of(Area.OTHER_US));
-		}
-		String[] parts = location.split(", ");
-		String state = parts[parts.length - 1];
-		if (parts.length < 2 || !STATE_CODES.containsValue(state)) {
-			return isForeign(location) ? EnumSet.of(Area.OUTSIDE_US) : EnumSet.noneOf(Area.class);
-		}
-		for (int i = 0; i < parts.length - 1; i++) {
-			Area metro = METRO_CITIES.get(parts[i] + ", " + state);
-			if (metro != null) {
-				return EnumSet.of(metro);
+	// A job open to the whole US also suits someone who picked one part of it.
+	public static Set<Area> matching(Collection<Area> picked) {
+		Set<Area> matching = EnumSet.noneOf(Area.class);
+		for (Area area : picked) {
+			matching.add(area);
+			if (area == Area.US) {
+				matching.addAll(EnumSet.complementOf(EnumSet.of(Area.OTHER)));
+			} else if (area != Area.OTHER) {
+				matching.add(Area.US);
 			}
 		}
-		return EnumSet.of(Area.OTHER_US);
+		return matching;
 	}
 
-	// Reads the country from "City, Country", "City - Country" and "Remote in Country".
-	private static boolean isForeign(String location) {
-		String[] parts = location.replaceFirst("^Remote in ", "").split(", | - ");
-		return FOREIGN_COUNTRIES.contains(parts[parts.length - 1]);
+	private static List<String> stated(List<String> locations) {
+		return locations.stream()
+				.filter(Objects::nonNull)
+				.flatMap(location -> Stream.of(location.split("[;|]")))
+				.map(String::strip)
+				.filter(name -> !name.isEmpty())
+				.toList();
 	}
 
-	private static Set<String> foreignCountries() {
+	// Null when the spelling is not recognized, or fits both a state and another country.
+	private static Area ofOne(String location) {
+		if (location.startsWith("remote in ")) {
+			Area area = ofOne(location.substring("remote in ".length()));
+			return area == Area.US ? Area.REMOTE : area == Area.OTHER ? Area.OTHER : null;
+		}
+		List<String> parts = List.of(location.split(" ?, ?| - "));
+		if (UNITED_STATES.contains(parts.getLast())) {
+			return parts.size() == 1 ? Area.US : inUnitedStates(parts.subList(0, parts.size() - 1));
+		}
+		Area state = inUnitedStates(parts);
+		if (state == null) {
+			return isForeign(parts) ? Area.OTHER : null;
+		}
+		return parts.size() > 1 && isSharedWithACountry(parts.getLast()) ? stateOrCountry(parts, state) : state;
+	}
+
+	private static Area inUnitedStates(List<String> parts) {
+		Area shorthand = SHORTHAND.get(String.join(", ", parts));
+		if (shorthand != null) {
+			return shorthand;
+		}
+		Area named = STATE_NAMES.get(parts.getLast());
+		return named == null && parts.size() > 1 ? STATE_CODES.get(parts.getLast()) : named;
+	}
+
+	private static boolean isForeign(List<String> parts) {
+		String last = parts.getLast();
+		return COUNTRY_NAMES.contains(last)
+				|| parts.size() > 1 && (COUNTRY_CODES.containsKey(last) || CANADIAN_PROVINCES.contains(last));
+	}
+
+	private static boolean isSharedWithACountry(String last) {
+		return COUNTRY_CODES.containsKey(last) || last.equals("georgia");
+	}
+
+	// Decides "Toronto, ON, CA" and "Berlin, DE", which end in a code that is both a state and a country.
+	private static Area stateOrCountry(List<String> parts, Area state) {
+		String last = parts.getLast();
+		List<String> before = parts.subList(0, parts.size() - 1);
+		String region = before.size() > 1 ? before.getLast() : "";
+		if (last.equals("ca") && CANADIAN_PROVINCES.contains(region)) {
+			return Area.OTHER;
+		}
+		List<Boolean> foreignCities = before.stream().map(part -> FOREIGN_CITIES.get(part + ", " + last))
+				.filter(Objects::nonNull).toList();
+		if (foreignCities.contains(false)) {
+			return Area.OTHER;
+		}
+		if (region.length() == 2 && !region.equals(last)) {
+			return STATE_CODES.containsKey(region) ? null : Area.OTHER;
+		}
+		return foreignCities.isEmpty() && !before.equals(List.of("remote")) ? state : null;
+	}
+
+	// "New York,NY 10001" becomes "new york,ny" and "Bogotá, D.C." becomes "bogota, dc".
+	private static String normalize(String text) {
+		return Normalizer.normalize(text, Normalizer.Form.NFD)
+				.replaceAll("[\\p{M}.]", "")
+				.replaceAll("\\s+", " ")
+				.toLowerCase(Locale.ROOT)
+				.strip()
+				.replaceFirst("(?<=\\b[a-z]{2}) \\d{5}(-\\d{4})?$", "");
+	}
+
+	private static Map<String, String> countryCodes() {
 		Set<String> usTerritories = Set.of("US", "AS", "GU", "MP", "PR", "UM", "VI");
+		return Locale.getISOCountries(Locale.IsoCountryCode.PART1_ALPHA2).stream()
+				.filter(code -> !usTerritories.contains(code))
+				.collect(Collectors.toUnmodifiableMap(Areas::normalize,
+						code -> normalize(Locale.of("", code).getDisplayCountry(Locale.ENGLISH).replace(" & ", " and "))));
+	}
+
+	private static Set<String> countryNames() {
 		return Stream.concat(
-				Locale.getISOCountries(Locale.IsoCountryCode.PART1_ALPHA2).stream()
-						.filter(code -> !usTerritories.contains(code))
-						.map(code -> Locale.of("", code).getDisplayCountry(Locale.ENGLISH).replace(" & ", " and ")),
-				// Spellings the feed uses that differ from the names above.
-				Stream.of("UK", "England", "Hong Kong", "Holy See (Vatican City State)"))
+				COUNTRY_CODES.values().stream().filter(name -> !name.equals("georgia")),
+				// Spellings sources use that differ from the names above.
+				Stream.of("uk", "england", "scotland", "wales", "northern ireland", "hong kong", "macau", "turkey",
+						"czech republic", "holy see (vatican city state)"))
 				.collect(Collectors.toUnmodifiableSet());
 	}
 
-	private static Map<String, String> stateCodes(String pairs) {
-		return List.of(pairs.split(",\\s+")).stream()
+	private static Map<String, Area> stateNames(String pairs) {
+		return Stream.of(pairs.split(",\\s+"))
 				.map(pair -> pair.split("="))
-				.collect(Collectors.toUnmodifiableMap(pair -> pair[0], pair -> pair[1]));
+				.collect(Collectors.toUnmodifiableMap(pair -> normalize(pair[0]), pair -> Area.valueOf(pair[1])));
 	}
 
-	private static Map<String, Area> metroCities() {
-		Map<String, Area> cities = new HashMap<>();
-
-		// New York-Newark-Jersey City metro area.
-		add(cities, Area.NYC, "NY", """
-				Armonk, Astoria, Bethpage, Bohemia, Bronx, Brooklyn, Elmsford, Farmingdale, Flushing, Garden City,
-				Great Neck, Harrison, Hauppauge, Hawthorne, Hicksville, Holtsville, Jamaica, Lake Success,
-				Long Island City, Manhasset, Manhattan, Melville, Mount Vernon, Nanuet, New Rochelle, New York,
-				New York City, Orangeburg, Pearl River, Plainview, Port Washington, Purchase, Queens, Ronkonkoma,
-				Rye, Sleepy Hollow, Staten Island, Stony Brook, Suffern, Syosset, Tarrytown, Uniondale, Upton,
-				Valhalla, White Plains, Yonkers, Yorktown Heights""");
-		add(cities, Area.NYC, "NJ", """
-				Basking Ridge, Belleville, Berkeley Heights, Bloomfield, Branchburg, Branchville, Bridgewater,
-				Bridgewater Township, Budd Lake, Clifton, Cranbury, East Brunswick, East Hanover, Eatontown, Edison,
-				Elizabeth, Englewood, Englewood Cliffs, Florham Park, Fort Lee, Freehold, Glen Rock, Hackensack,
-				Hampton, Hanover, Harrison, Hoboken, Holmdel, Iselin, Jackson Township, Jersey City, Kearny,
-				Lakewood, Livingston, Lyndhurst, Madison, Mahwah, Metuchen, Midland Park, Montclair, Montvale,
-				Morris Plains, Morristown, Murray Hill, New Brunswick, New Providence, Newark, Paramus,
-				Parsippany-Troy Hills, Paterson, Pine Brook, Piscataway, Rahway, Raritan, Red Bank, Roseland,
-				Saddle Brook, Secaucus, Short Hills, Somerset, Somerset County, Teaneck, Toms River, Totowa,
-				Union City, Warren, Wayne, West Orange, Whippany, Woodbridge Township""");
-
-		// Los Angeles and Orange counties.
-		add(cities, Area.LOS_ANGELES, "CA", """
-				Agoura Hills, Alhambra, Aliso Viejo, Anaheim, Arcadia, Azusa, Beverly Hills, Brea, Buena Park,
-				Burbank, Calabasas, Carson, Century City, Cerritos, Chatsworth, City of Industry, Commerce, Compton,
-				Costa Mesa, Culver City, Cypress, Diamond Bar, Downey, Duarte, El Monte, El Segundo,
-				Fountain Valley, Fullerton, Garden Grove, Gardena, Glendale, Hawthorne, Hermosa Beach, Hollywood,
-				Huntington Beach, Inglewood, Irvine, La Cañada Flintridge, La Palma, Laguna Beach, Laguna Hills,
-				Lake Forest, Lakewood, Lancaster, Long Beach, Los Alamitos, Los Angeles, Malibu, Manhattan Beach,
-				Marina del Rey, Mission Viejo, Monrovia, Monterey Park, Newport Beach, North Hollywood, Northridge,
-				Norwalk, Orange, Orange County, Pacoima, Palmdale, Pasadena, Placentia, Playa Vista, Pomona,
-				Rancho Santa Margarita, Redondo Beach, Rosemead, San Clemente, San Pedro, Santa Ana, Santa Clarita,
-				Santa Fe Springs, Santa Monica, Seal Beach, Signal Hill, Sylmar, Torrance, Tustin, Universal City,
-				Valencia, Van Nuys, Venice, Vernon, West Athens, West Covina, West Hollywood, Westlake Village,
-				Westminster, Whittier, Woodland Hills, Yorba Linda""");
-
-		// The nine Bay Area counties.
-		add(cities, Area.SF_BAY, "CA", """
-				Alameda, Antioch, Belmont, Benicia, Berkeley, Brisbane, Burlingame, Campbell, Castro Valley,
-				Concord, Cupertino, Daly City, Danville, Dublin, East Palo Alto, Emeryville, Fairfield, Foster City,
-				Fremont, Gilroy, Half Moon Bay, Hayward, Livermore, Los Altos, Los Altos Hills, Los Gatos, Martinez,
-				Menlo Park, Mill Valley, Millbrae, Milpitas, Moffett Field, Morgan Hill, Mountain View, Napa,
-				Newark, Novato, Oakland, Palo Alto, Petaluma, Pittsburg, Pleasanton, Portola Valley, Redwood City,
-				Redwood Shores, Richmond, Rohnert Park, San Bruno, San Carlos, San Francisco, San Jose, San Leandro,
-				San Mateo, San Pablo, San Rafael, San Ramon, Santa Clara, Santa Rosa, Saratoga, Sausalito,
-				Silicon Valley, Sonoma, South San Francisco, Stanford, Sunnyvale, Union City, Vacaville, Vallejo,
-				Walnut Creek, Woodside""");
-
-		// King, Pierce and Snohomish counties.
-		add(cities, Area.SEATTLE, "WA", """
-				Arlington, Auburn, Bellevue, Bothell, Burien, Des Moines, DuPont, Edmonds, Everett, Federal Way,
-				Issaquah, Joint Base Lewis-McChord, Kent, Kirkland, Lakewood, Lynnwood, Marysville, McChord AFB,
-				Mercer Island, Monroe, Mountlake Terrace, Mukilteo, Newcastle, Puyallup, Redmond, Renton, Sammamish,
-				SeaTac, Seattle, Shoreline, Snoqualmie, Tacoma, Tukwila, Woodinville""");
-
-		// Essex, Middlesex, Norfolk, Plymouth and Suffolk counties, then Rockingham and Strafford.
-		add(cities, Area.BOSTON, "MA", """
-				Acton, Allston, Amesbury, Andover, Arlington, Ashland, Bedford, Belmont, Beverly, Billerica, Boston,
-				Boxborough, Braintree, Brighton, Brookline, Burlington, Cambridge, Canton, Charlestown, Chelmsford,
-				Chelsea, Concord, Danvers, Dedham, Devens, Dorchester, Everett, Foxborough, Framingham, Franklin,
-				Gloucester, Hingham, Holliston, Hopkinton, Hudson, Lakeville, Lawrence, Lexington, Littleton,
-				Lowell, Lynn, Malden, Marlborough, Maynard, Medford, Melrose, Middleborough, Natick, Needham,
-				Newton, North Andover, North Reading, Norwood, Peabody, Plymouth, Quincy, Reading, Revere, Salem,
-				Saugus, Somerville, Stoneham, Sudbury, Tewksbury, Tyngsborough, Wakefield, Waltham, Watertown,
-				Wayland, Wellesley, Westford, Westwood, Wilmington, Winchester, Woburn""");
-		add(cities, Area.BOSTON, "NH", """
-				Derry, Dover, Durham, Exeter, Londonderry, Newington, Portsmouth, Rochester, Salem, Seabrook,
-				Somersworth, Stratham""");
-
-		return Map.copyOf(cities);
-	}
-
-	private static void add(Map<String, Area> cities, Area area, String state, String names) {
-		for (String city : names.split(",\\s+")) {
-			cities.put(city + ", " + state, area);
+	private static Map<String, Boolean> foreignCities() {
+		try (InputStream file = Areas.class.getResourceAsStream("/foreign-cities.tsv")) {
+			return new String(file.readAllBytes(), StandardCharsets.UTF_8).lines()
+					.map(line -> line.split("\t"))
+					.collect(Collectors.toUnmodifiableMap(row -> row[0], row -> row[1].equals("both")));
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
 		}
 	}
 }

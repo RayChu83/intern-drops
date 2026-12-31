@@ -1,13 +1,24 @@
 package com.interndrops.backend.job;
 
-import static com.interndrops.backend.job.Area.BOSTON;
-import static com.interndrops.backend.job.Area.LOS_ANGELES;
-import static com.interndrops.backend.job.Area.NYC;
-import static com.interndrops.backend.job.Area.OTHER_US;
-import static com.interndrops.backend.job.Area.OUTSIDE_US;
-import static com.interndrops.backend.job.Area.REMOTE_US;
-import static com.interndrops.backend.job.Area.SEATTLE;
-import static com.interndrops.backend.job.Area.SF_BAY;
+import static com.interndrops.backend.job.Area.CA;
+import static com.interndrops.backend.job.Area.CT;
+import static com.interndrops.backend.job.Area.DC;
+import static com.interndrops.backend.job.Area.DE;
+import static com.interndrops.backend.job.Area.GA;
+import static com.interndrops.backend.job.Area.IL;
+import static com.interndrops.backend.job.Area.IN;
+import static com.interndrops.backend.job.Area.LA;
+import static com.interndrops.backend.job.Area.MA;
+import static com.interndrops.backend.job.Area.NH;
+import static com.interndrops.backend.job.Area.NJ;
+import static com.interndrops.backend.job.Area.NY;
+import static com.interndrops.backend.job.Area.OTHER;
+import static com.interndrops.backend.job.Area.PR;
+import static com.interndrops.backend.job.Area.REMOTE;
+import static com.interndrops.backend.job.Area.TX;
+import static com.interndrops.backend.job.Area.US;
+import static com.interndrops.backend.job.Area.VI;
+import static com.interndrops.backend.job.Area.WA;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Arrays;
@@ -24,74 +35,109 @@ class AreasTest {
 
 	static Stream<Arguments> locations() {
 		return Stream.of(
-				one("NYC", NYC),
-				one("Manhattan, NYC", NYC),
-				one("Long Island, New York", NYC),
-				one("Long Island City, Queens, NY", NYC),
-				one("Iselin, Woodbridge Township, NJ", NYC),
-				one("White Plains, NY", NYC),
-				one("Jersey City, NJ", NYC),
-				one("SF", SF_BAY),
-				one("South SF", SF_BAY),
-				one("Santa Rosa, CA", SF_BAY),
-				one("LA", LOS_ANGELES),
-				one("Irvine, CA", LOS_ANGELES),
-				one("Cambridge, MA", BOSTON),
-				one("Brighton, Boston, MA", BOSTON),
-				one("Portsmouth, NH", BOSTON),
-				one("Tacoma, WA", SEATTLE),
-				one("Redmond, WA", SEATTLE),
+				one("NYC", NY),
+				one("Manhattan, NYC", NY),
+				one("Long Island, New York", NY),
+				one("Long Island City, Queens, NY", NY),
+				one("Jersey City, NJ", NJ),
+				one("SF", CA),
+				one("South SF", CA),
+				one("LA", CA),
+				one("San Jose, CA", CA),
+				one("Irvine, CA", CA),
+				one("New Orleans, LA", LA),
+				one("Chicago, IL", IL),
+				one("Cambridge, MA", MA),
+				one("Portsmouth, NH", NH),
+				one("Stamford, CT", CT),
+				one("Vancouver, WA", WA),
+				one("Washington, DC", DC),
+				one("San Juan, PR", PR),
+				one("Charlotte Amalie, VI", VI),
+				one("U.S. Virgin Islands", VI),
 
-				one("Princeton, NJ", OTHER_US),
-				one("Trenton, NJ", OTHER_US),
-				one("Poughkeepsie, NY", OTHER_US),
-				one("Stamford, CT", OTHER_US),
-				one("Thousand Oaks, CA", OTHER_US),
-				one("Simi Valley, CA", OTHER_US),
-				one("Santa Cruz, CA", OTHER_US),
-				one("Worcester, MA", OTHER_US),
-				one("Nashua, NH", OTHER_US),
-				one("Spokane, WA", OTHER_US),
-				one("Boston, NY", OTHER_US),
-				one("Quincy, WA", OTHER_US),
-				one("Auburn, NY", OTHER_US),
-				one("Vancouver, WA", OTHER_US),
-				one("Washington, DC", OTHER_US),
-				one("San Juan, PR", OTHER_US),
-				one("U.S. Virgin Islands", OTHER_US),
+				one("California", CA),
+				one("New York", NY),
+				one("Washington", WA),
+				one("Texas", TX),
+				one("District of Columbia", DC),
+				one("Puerto Rico", PR),
 
-				one("California", SF_BAY, LOS_ANGELES, OTHER_US),
-				one("New York", NYC, OTHER_US),
-				one("New Jersey", NYC, OTHER_US),
-				one("Massachusetts", BOSTON, OTHER_US),
-				one("New Hampshire", BOSTON, OTHER_US),
-				one("Washington", SEATTLE, OTHER_US),
-				one("Texas", OTHER_US),
-
-				one("Remote", REMOTE_US),
-				one("Remote in USA", REMOTE_US),
-				one("Remote in US", REMOTE_US),
-				one("Remote in Canada", OUTSIDE_US),
-				one("Toronto, ON, Canada", OUTSIDE_US),
-				one("Cambridge, UK", OUTSIDE_US),
-				one("Singapore", OUTSIDE_US),
-				one("Dubai - United Arab Emirates", OUTSIDE_US),
-				one("Hong Kong", OUTSIDE_US),
-				one("Remote in Bosnia and Herzegovina", OUTSIDE_US),
+				one("Remote", REMOTE),
+				one("Remote in USA", REMOTE),
+				one("Remote in US", REMOTE),
+				one("Remote in Canada", OTHER),
+				one("Toronto, ON, Canada", OTHER),
+				one("Cambridge, UK", OTHER),
+				one("Singapore", OTHER),
+				one("Dubai - United Arab Emirates", OTHER),
+				one("Hong Kong", OTHER),
+				one("Remote in Bosnia and Herzegovina", OTHER),
 
 				// A spelling we do not recognize is unstated, so it passes every area filter.
-				one("USA"),
-				one("Austin, Texas"),
-				one("Washington, D.C."),
+				one("Chicago"),
+				one("Chicago, US"),
 				one("Remote in Texas"),
-				many(List.of("London, UK", "Austin, Texas")),
+				many(List.of("London, UK", "Chicago")),
 				many(List.of("NYC", "Narnia")),
+				many(List.of("United States", "Narnia")),
 
-				many(List.of("United States"), NYC, SF_BAY, SEATTLE, BOSTON, LOS_ANGELES, OTHER_US, REMOTE_US),
-				many(List.of("Canada", "Santa Clara, CA", "United States"), SF_BAY, OUTSIDE_US),
-				many(List.of("United States", "Remote in USA"), REMOTE_US),
-				many(List.of("Canada", "United States"), Area.values()),
-				many(List.of("NYC", "SF"), NYC, SF_BAY),
+				// These codes are both a US state and a country.
+				one("Toronto, ON, CA", OTHER),
+				one("Toronto, Ontario, CA", OTHER),
+				one("Smallville, ON, CA", OTHER),
+				one("Vancouver, CA", OTHER),
+				one("Berlin, BE, DE", OTHER),
+				one("Berlin, DE", OTHER),
+				one("Bengaluru, KA, IN", OTHER),
+				one("Bangalore, IN", OTHER),
+				one("Tel Aviv, IL", OTHER),
+				one("Bogotá, CO", OTHER),
+				one("Bogota, DC, CO", OTHER),
+				one("Wilmington, DE", DE),
+				one("Crane, IN", IN),
+				one("Ontario, CA", CA),
+				one("Riverside-San Bernardino-Ontario, CA, CA", CA),
+				one("Long Island City, Queens, NY, US", NY),
+				// A Richmond exists in both California and Canada, and "Remote, CA" could be either.
+				one("Richmond, CA"),
+				one("Remote, CA"),
+				one("Richmond, CA, US", CA),
+				one("Richmond, BC, CA", OTHER),
+				one("Springfield, IL, CA"),
+
+				one("Atlanta, Georgia", GA),
+				one("Georgia", GA),
+				one("Tbilisi, Georgia", OTHER),
+				one("Remote in Georgia"),
+
+				one("Toronto, ON", OTHER),
+				one("Toronto, Ontario", OTHER),
+				one("London, GB", OTHER),
+				one("Perth, WA, AU", OTHER),
+				one("Istanbul, Turkey", OTHER),
+				one("Edinburgh, Scotland", OTHER),
+				one("Remote - Canada", OTHER),
+
+				one("USA", US),
+				one("Remote, US", REMOTE),
+				one("Remote - US", REMOTE),
+				one("San Francisco, CA, US", CA),
+				one("San Francisco, CA, USA", CA),
+				one("San Francisco, California", CA),
+				one("San Francisco, California, United States", CA),
+				one("Washington, D.C.", DC),
+				one("New York, NY 10001", NY),
+				one("new york,ny", NY),
+				one("nyc", NY),
+				one("New York, NY; Austin, TX", NY, TX),
+				one("New York, NY; Narnia"),
+
+				one("United States", US),
+				many(List.of("Santa Clara, CA", "United States"), CA),
+				many(List.of("United States", "Remote in USA"), REMOTE),
+				many(List.of("Canada", "United States"), US, OTHER),
+				many(List.of("NYC", "SF"), NY, CA),
 				many(List.of(" "), new Area[0]),
 				many(List.of(), new Area[0]));
 	}
@@ -99,12 +145,18 @@ class AreasTest {
 	@ParameterizedTest
 	@MethodSource
 	void locations(List<String> locations, List<Area> expected) {
-		assertThat(Areas.of(locations)).containsExactlyInAnyOrderElementsOf(expected);
+		assertThat(Areas.read(locations).areas()).containsExactlyInAnyOrderElementsOf(expected);
 	}
 
 	@Test
 	void ignoresAMissingEntry() {
-		assertThat(Areas.of(Arrays.asList(null, "NYC"))).isEqualTo(EnumSet.of(NYC));
+		assertThat(Areas.read(Arrays.asList(null, "NYC")).areas()).isEqualTo(EnumSet.of(NY));
+	}
+
+	@Test
+	void listsEveryUnreadableLocation() {
+		assertThat(Areas.read(Arrays.asList(null, " ", "Narnia", "NYC", "United States", " Richmond, CA ")).unreadable())
+				.containsExactly("Narnia", "Richmond, CA");
 	}
 
 	private static Arguments one(String location, Area... areas) {

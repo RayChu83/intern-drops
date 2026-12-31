@@ -62,7 +62,7 @@ public class SimplifyJobSource implements JobSource {
 		etag = response.getHeaders().getETag();
 	}
 
-	// Closed listings are kept so that jobs saved earlier can still learn their degrees.
+	// Closed listings are kept so that jobs saved earlier can be closed and learn their degrees.
 	List<Job> parse(String json) {
 		return jsonMapper.readValue(json, new TypeReference<List<Listing>>() {
 		}).stream()

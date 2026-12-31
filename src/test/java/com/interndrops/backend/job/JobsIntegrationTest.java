@@ -13,6 +13,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.stream.IntStream;
@@ -20,10 +21,13 @@ import java.util.stream.IntStream;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -81,38 +85,38 @@ class JobsIntegrationTest {
 
 	@Test
 	void returnsEverySavedFieldAndNoDescription() throws Exception {
-		insert("a", "SOFTWARE", "{NYC}", "{BACHELORS}", "{Summer 2027}", 100);
-		jdbc.update("UPDATE jobs SET description = 'long text', locations = '{NYC}'");
+		insert("a", "SOFTWARE", "{NY}", "{BACHELORS}", "{Summer 2027}", 100);
+		jdbc.update("UPDATE jobs SET description = 'long text', locations = '{NY}'");
 
-		JsonNode job = ok("{}").get(0);
+		JsonNode job = ok("").get(0);
 
 		assertThat(job.propertyNames()).containsExactly("id", "applyUrl", "company", "title", "category",
 				"locations", "areas", "degrees", "terms", "postedAt");
 		assertThat(job.get("applyUrl").asString()).isEqualTo("a");
-		assertThat(job.get("areas").get(0).asString()).isEqualTo("NYC");
+		assertThat(job.get("areas").get(0).asString()).isEqualTo("NY");
 		assertThat(job.get("degrees").get(0).asString()).isEqualTo("BACHELORS");
 		assertThat(job.get("postedAt").asString()).isEqualTo("1970-01-01T00:01:40Z");
 	}
 
 	@ParameterizedTest
 	@CsvSource(delimiter = '|', textBlock = """
-			{"categories":["SOFTWARE"]}                                   | match unstated
-			{"categories":["SOFTWARE","QUANT"]}                           | match unstated other
-			{"areas":["NYC"]}                                             | match unstated
-			{"areas":["NYC","SEATTLE"]}                                   | match unstated other
-			{"degrees":["BACHELORS"]}                                     | match unstated
-			{"degrees":["BACHELORS","PHD"]}                               | match unstated other
-			{"terms":["Summer 2027"]}                                     | match unstated
-			{"terms":["Summer 2027","Fall 2026"]}                         | match unstated other
-			{"categories":["SOFTWARE"],"areas":["SEATTLE"]}               | unstated
-			{"categories":["QUANT"],"areas":["SEATTLE"],"degrees":["PHD"],"terms":["Fall 2026"]} | unstated other
-			{}                                                            | match unstated other
-			{"areas":[],"terms":null}                                     | match unstated other
+			categories=SOFTWARE                                     | match unstated
+			categories=SOFTWARE,QUANT                               | match unstated other
+			areas=NY                                                | match unstated
+			areas=NY&areas=WA                                       | match unstated other
+			degrees=BACHELORS                                       | match unstated
+			degrees=BACHELORS,PHD                                   | match unstated other
+			terms=Summer 2027                                       | match unstated
+			terms=Summer 2027,Fall 2026                             | match unstated other
+			categories=SOFTWARE&areas=WA                            | unstated
+			categories=QUANT&areas=WA&degrees=PHD&terms=Fall 2026   | unstated other
+			''                                                      | match unstated other
+			areas=&terms=                                           | match unstated other
 			""")
 	void filters(String filter, String expected) throws Exception {
-		insert("match", "SOFTWARE", "{NYC}", "{BACHELORS}", "{Summer 2027}", 3);
+		insert("match", "SOFTWARE", "{NY}", "{BACHELORS}", "{Summer 2027}", 3);
 		insert("unstated", null, null, "{}", "{}", 2);
-		insert("other", "QUANT", "{SEATTLE}", "{PHD}", "{Fall 2026}", 1);
+		insert("other", "QUANT", "{WA}", "{PHD}", "{Fall 2026}", 1);
 
 		assertThat(urls(filter)).containsExactly(expected.split(" "));
 	}
@@ -121,16 +125,48 @@ class JobsIntegrationTest {
 	void treatsOtherCategoryEmptyAreasAndNotApplicableTermAsUnstated() throws Exception {
 		insert("a", "OTHER", "{}", "{}", "{N/A}", 1);
 
-		assertThat(urls("""
-				{"categories":["QUANT"],"areas":["NYC"],"degrees":["MBA"],"terms":["Fall 2030"]}"""))
+		assertThat(urls("categories=QUANT&areas=NY&degrees=MBA&terms=Fall 2030"))
 				.containsExactly("a");
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', textBlock = """
+			CA           | ca us
+			NY           | ny us
+			DC           | dc us
+			PR           | pr us
+			VI           | vi us
+			REMOTE       | us remote
+			US           | ca ny dc pr vi us remote
+			OTHER        | other
+			OTHER,REMOTE | us remote other
+			CA,NY        | ca ny us
+			""")
+	void widensThePickedAreas(String picked, String expected) throws Exception {
+		List<String> saved = List.of("ca", "ny", "dc", "pr", "vi", "us", "remote", "other");
+		for (int i = 0; i < saved.size(); i++) {
+			String url = saved.get(i);
+			insert(url, null, "{" + url.toUpperCase(Locale.ROOT) + "}", "{}", "{}", saved.size() - i);
+		}
+		assertThat(urls("areas=" + picked)).containsExactly(expected.split(" "));
+	}
+
+	@Test
+	@ExtendWith(OutputCaptureExtension.class)
+	void logsUnreadableLocationsOnlyWhenTheJobIsFirstSaved(CapturedOutput output) {
+		List<Job> feed = parse(listing("a", true, "Narnia", ""));
+
+		repository.saveNew(SOURCE, feed);
+		repository.saveNew(SOURCE, feed);
+
+		assertThat(output.getOut()).containsOnlyOnce("Unreadable location: Narnia");
 	}
 
 	@Test
 	void returnsAnEmptyArrayWhenNothingMatches() throws Exception {
-		insert("a", "SOFTWARE", "{NYC}", "{}", "{}", 1);
+		insert("a", "SOFTWARE", "{NY}", "{}", "{}", 1);
 
-		assertThat(urls("{\"areas\":[\"BOSTON\"]}")).isEmpty();
+		assertThat(urls("areas=MA")).isEmpty();
 	}
 
 	@Test
@@ -140,39 +176,28 @@ class JobsIntegrationTest {
 		insert("tie-first", null, null, "{}", "{}", 100);
 		insert("tie-second", null, null, "{}", "{}", 100);
 
-		List<String> all = urls("{}");
+		List<String> all = urls("");
 		assertThat(all).startsWith("tie-second", "tie-first", "job19").endsWith("job0", "undated");
 
 		IntStream.range(20, 30).forEach(i -> insert("job" + i, null, null, "{}", "{}", i));
 
-		assertThat(urls("{}")).hasSize(25).startsWith("tie-second", "tie-first", "job29").endsWith("job7");
+		assertThat(urls("")).hasSize(25).startsWith("tie-second", "tie-first", "job29").endsWith("job7");
 	}
 
 	@ParameterizedTest
 	@CsvSource(delimiter = '|', textBlock = """
-			{"areas":["NY"]}             | areas must be a list of: NYC, SF_BAY
-			{"categories":["software"]}  | categories must be a list of: SOFTWARE
-			{"degrees":["BS"]}           | degrees must be a list of: ASSOCIATES
-			{"areas":[0]}                | areas must be a list of
-			{"areas":["0"]}              | areas must be a list of
-			{"areas":[null]}             | areas must be a list of
-			{"areas":"NYC"}              | areas must be a list of
-			{"terms":[null]}             | terms must be a list like
-			{"terms":["summer 2027"]}    | terms must be a list like
-			{"terms":["N/A"]}            | terms must be a list like
-			{"terms":[2027]}             | terms must be a list like
-			{"category":["SOFTWARE"]}    | Unknown field "category". Accepted fields: categories
-			{"areas":                    | Malformed JSON
-			{"areas":[NYC]}              | Malformed JSON
-			{} {}                        | The body must be one JSON object
-			[]                           | The body must be one JSON object
-			null                         | The body must be a JSON object
-			''                           | A JSON body is required
+			areas=NYC             | areas must be a list of: AK, AL, AR
+			categories=software   | categories must be a list of: SOFTWARE
+			degrees=BS            | degrees must be a list of: ASSOCIATES
+			areas=0               | areas must be a list of
+			terms=summer 2027     | terms must be like
+			terms=N/A             | terms must be like
+			after=x               | after must be the id
+			after=1,2             | after must be the id
+			category=SOFTWARE     | Unknown parameter "category". Accepted parameters: categories
 			""")
-	void rejectsBadInput(String body, String detail) throws Exception {
-		insert("a", "SOFTWARE", "{NYC}", "{}", "{}", 1);
-
-		HttpResponse<String> response = send("QUERY", body);
+	void rejectsBadInput(String query, String detail) throws Exception {
+		HttpResponse<String> response = send("GET", query);
 
 		assertThat(response.statusCode()).isEqualTo(400);
 		assertThat(response.headers().firstValue("Content-Type")).hasValue("application/problem+json");
@@ -181,9 +206,59 @@ class JobsIntegrationTest {
 	}
 
 	@Test
-	void answersOnlyTheQueryMethod() throws Exception {
-		assertThat(send("GET", "").statusCode()).isEqualTo(405);
-		assertThat(send("POST", "{}").statusCode()).isEqualTo(405);
+	void answersOnlyTheGetMethod() throws Exception {
+		assertThat(send("QUERY", "").statusCode()).isEqualTo(405);
+		assertThat(send("POST", "").statusCode()).isEqualTo(405);
+	}
+
+	@Test
+	void pagesThroughEveryJobWithoutRepeating() throws Exception {
+		IntStream.range(0, 30).forEach(i -> insert("dated" + i, null, null, "{}", "{}", i / 2));
+		IntStream.range(0, 30).forEach(i -> insert("undated" + i, null, null, "{}", "{}", null));
+		List<String> seen = new ArrayList<>();
+
+		JsonNode page = ok("");
+		while (!page.isEmpty()) {
+			page.forEach(job -> seen.add(job.get("applyUrl").asString()));
+			page = ok("after=" + page.get(page.size() - 1).get("id").asLong());
+		}
+
+		assertThat(seen).hasSize(60).doesNotHaveDuplicates();
+		assertThat(seen.subList(30, 60)).allMatch(url -> url.startsWith("undated"));
+	}
+
+	@Test
+	void hidesAJobWhileItsSourceSaysItIsClosed() throws Exception {
+		repository.saveNew("owner", parse(listing("a", true, "NYC", "")));
+
+		repository.saveNew("other", parse(listing("a", false, "NYC", "")));
+		assertThat(urls("")).containsExactly("a");
+
+		assertThat(repository.saveNew("owner", parse(listing("a", false, "NYC", "")))).isZero();
+		assertThat(urls("")).isEmpty();
+
+		repository.saveNew("owner", parse(listing("a", true, "NYC", "")));
+		assertThat(urls("")).containsExactly("a");
+	}
+
+	@Test
+	void keepsALinkOpenWhenOneOfItsListingsIsOpen() throws Exception {
+		List<Job> feed = parse(listing("a", true, "NYC", ""), listing("a?utm_source=x", false, "NYC", ""));
+
+		assertThat(repository.saveNew(SOURCE, feed)).isEqualTo(1);
+		repository.saveNew(SOURCE, feed.reversed());
+
+		assertThat(urls("")).containsExactly("a");
+	}
+
+	@Test
+	void rereadsAreasThatNoLongerMatchTheRules() {
+		insert("a", null, "{CA}", "{}", "{}", 1);
+		jdbc.update("UPDATE jobs SET locations = '{NYC}'");
+
+		assertThat(repository.refreshAreas()).isEqualTo(1);
+		assertThat(repository.refreshAreas()).isZero();
+		assertThat(jdbc.queryForObject("SELECT areas::text FROM jobs", String.class)).isEqualTo("{NY}");
 	}
 
 	@Test
@@ -194,7 +269,7 @@ class JobsIntegrationTest {
 
 		assertThat(added).isEqualTo(1);
 		assertThat(jdbc.queryForList("SELECT apply_url, areas::text, degrees::text FROM jobs"))
-				.containsExactly(Map.of("apply_url", "open", "areas", "{NYC}", "degrees", "{BACHELORS,OTHER}"));
+				.containsExactly(Map.of("apply_url", "open", "areas", "{NY}", "degrees", "{BACHELORS,OTHER}"));
 	}
 
 	@Test
@@ -203,7 +278,7 @@ class JobsIntegrationTest {
 				listing("unknown", true, "NYC", "\"Incomplete\""),
 				listing("partly", true, "NYC", "\"Incomplete\",\"PhD\"")));
 
-		assertThat(urls("{\"degrees\":[\"BACHELORS\"]}")).containsExactly("unknown");
+		assertThat(urls("degrees=BACHELORS")).containsExactly("unknown");
 	}
 
 	@Test
@@ -226,16 +301,18 @@ class JobsIntegrationTest {
 				listing("silent", true, "NYC", ""),
 				listing("never-saved", false, "NYC", "\"PhD\""));
 
-		assertThat(repository.fillAreas()).isEqualTo(3);
+		assertThat(repository.refreshAreas()).isEqualTo(3);
 		assertThat(repository.saveNew(SOURCE, feed)).isZero();
 
 		List<Map<String, Object>> filled = filledColumns();
 		assertThat(filled).extracting(row -> row.get("apply_url") + " " + row.get("areas") + " " + row.get("degrees"))
-				.containsExactly("closed {SF_BAY} {PHD}", "open {SF_BAY} {MASTERS}", "silent {SF_BAY} {}");
+				.containsExactly("closed {CA} {PHD}", "open {CA} {MASTERS}", "silent {CA} {}");
+		assertThat(jdbc.queryForList("SELECT apply_url FROM jobs WHERE NOT open", String.class))
+				.containsExactly("closed");
 		assertThat(otherColumns()).isEqualTo(untouched);
 		assertThat(repository.findUnqueuedIds()).isEmpty();
 
-		assertThat(repository.fillAreas()).isZero();
+		assertThat(repository.refreshAreas()).isZero();
 		assertThat(repository.saveNew(SOURCE, parse(listing("open", true, "NYC", "\"MBA\"")))).isZero();
 		assertThat(filledColumns()).isEqualTo(filled);
 		assertThat(otherColumns()).isEqualTo(untouched);
@@ -243,7 +320,7 @@ class JobsIntegrationTest {
 	}
 
 	@Test
-	void fillsAreasEvenWhenTheFeedFails() {
+	void refreshesAreasEvenWhenTheFeedFails() {
 		insert("a", null, null, "{}", "{}", 1);
 		JobSource failing = new JobSource() {
 			@Override
@@ -257,10 +334,45 @@ class JobsIntegrationTest {
 			}
 		};
 
-		assertThatThrownBy(() -> new SaveJobs(failing, repository, jobQueue).run())
+		assertThatThrownBy(() -> new SaveJobs(List.of(failing), repository, jobQueue).run())
 				.hasMessage("feed down");
 
 		assertThat(jdbc.queryForObject("SELECT areas::text FROM jobs", String.class)).isEqualTo("{}");
+	}
+
+	@Test
+	void savesOtherSourcesWhenOneFails() {
+		assertThatThrownBy(() -> new SaveJobs(List.of(source("broken", save -> {
+			throw new IllegalStateException("feed down");
+		}), source("working", save -> save.accept(parse(listing("a", true, "NYC", ""))))), repository, jobQueue).run())
+				.hasMessage("feed down");
+
+		assertThat(jdbc.queryForList("SELECT source FROM jobs", String.class)).containsExactly("working");
+	}
+
+	@Test
+	void takesAReadableLocationFromALaterListing() {
+		repository.saveNew("first", parse(listing("a", true, "Narnia", "")));
+		repository.saveNew("second", parse(listing("a", true, "NYC", "")));
+		repository.saveNew("third", parse(listing("a", true, "SF", "")));
+		repository.saveNew("fourth", parse(listing("a", true, "Narnia", "")));
+
+		assertThat(jdbc.queryForList("SELECT locations::text, areas::text, source FROM jobs"))
+				.containsExactly(Map.of("locations", "{NYC}", "areas", "{NY}", "source", "first"));
+	}
+
+	private static JobSource source(String name, Consumer<Consumer<List<Job>>> fetch) {
+		return new JobSource() {
+			@Override
+			public String name() {
+				return name;
+			}
+
+			@Override
+			public void fetch(Consumer<List<Job>> save) {
+				fetch.accept(save);
+			}
+		};
 	}
 
 	private List<Map<String, Object>> filledColumns() {
@@ -268,7 +380,7 @@ class JobsIntegrationTest {
 	}
 
 	private List<Map<String, Object>> otherColumns() {
-		return jdbc.queryForList("SELECT (to_jsonb(jobs) - 'areas' - 'degrees')::text AS rest FROM jobs ORDER BY id");
+		return jdbc.queryForList("SELECT (to_jsonb(jobs) - 'areas' - 'degrees' - 'open')::text AS rest FROM jobs ORDER BY id");
 	}
 
 	private List<Job> parse(String... listings) {
@@ -290,23 +402,21 @@ class JobsIntegrationTest {
 				postedAt == null ? null : Timestamp.from(Instant.ofEpochSecond(postedAt)));
 	}
 
-	private HttpResponse<String> send(String method, String body) throws IOException, InterruptedException {
-		HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/jobs"))
-				.header("Content-Type", "application/json")
-				.method(method, HttpRequest.BodyPublishers.ofString(body))
-				.build();
+	private HttpResponse<String> send(String method, String query) throws IOException, InterruptedException {
+		URI uri = URI.create("http://localhost:" + port + "/jobs?" + query.replace(" ", "%20").replace("\"", "%22"));
+		HttpRequest request = HttpRequest.newBuilder(uri).method(method, HttpRequest.BodyPublishers.noBody()).build();
 		return http.send(request, HttpResponse.BodyHandlers.ofString());
 	}
 
-	private JsonNode ok(String body) throws Exception {
-		HttpResponse<String> response = send("QUERY", body);
+	private JsonNode ok(String query) throws Exception {
+		HttpResponse<String> response = send("GET", query);
 		assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
 		return jsonMapper.readTree(response.body());
 	}
 
-	private List<String> urls(String filter) throws Exception {
+	private List<String> urls(String query) throws Exception {
 		List<String> urls = new ArrayList<>();
-		ok(filter).forEach(job -> urls.add(job.get("applyUrl").asString()));
+		ok(query).forEach(job -> urls.add(job.get("applyUrl").asString()));
 		return urls;
 	}
 }

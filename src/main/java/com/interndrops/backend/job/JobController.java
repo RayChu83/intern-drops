@@ -3,24 +3,18 @@ package com.interndrops.backend.job;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
-import tools.jackson.core.JacksonException;
-import tools.jackson.core.exc.StreamReadException;
-import tools.jackson.databind.DeserializationFeature;
-import tools.jackson.databind.ObjectReader;
-import tools.jackson.databind.cfg.EnumFeature;
-import tools.jackson.databind.json.JsonMapper;
 
 @RestController
 public class JobController {
@@ -31,22 +25,33 @@ public class JobController {
 			"categories", listOf("categories", Category.values()),
 			"areas", listOf("areas", Area.values()),
 			"degrees", listOf("degrees", Degree.values()),
-			"terms", "terms must be a list like [\"Summer 2027\"], with Spring, Summer, Fall or Winter and a year");
+			"terms", "terms must be like Summer 2027, with Spring, Summer, Fall or Winter and a year",
+			"after", "after must be the id of one job");
 
 	private final JobRepository jobRepository;
-	private final ObjectReader filterReader;
 
-	public JobController(JobRepository jobRepository, JsonMapper jsonMapper) {
+	public JobController(JobRepository jobRepository) {
 		this.jobRepository = jobRepository;
-		// Strict for this request only: the feed parser needs the shared mapper to ignore unknown fields.
-		this.filterReader = jsonMapper.readerFor(JobFilter.class)
-				.with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-				.with(EnumFeature.FAIL_ON_NUMBERS_FOR_ENUMS);
 	}
 
-	@RequestMapping(path = "/jobs", method = RequestMethod.QUERY, consumes = MediaType.APPLICATION_JSON_VALUE)
-	public List<JobView> query(@RequestBody(required = false) String body) {
-		return jobRepository.findRecent(parse(body));
+	@GetMapping("/jobs")
+	public List<JobView> list(@RequestParam MultiValueMap<String, String> parameters) {
+		for (String name : parameters.keySet()) {
+			if (!ACCEPTED.containsKey(name)) {
+				throw badRequest("Unknown parameter \"" + name
+						+ "\". Accepted parameters: categories, areas, degrees, terms, after");
+			}
+		}
+		JobFilter filter = new JobFilter(
+				values(parameters, "categories", Category::valueOf),
+				values(parameters, "areas", Area::valueOf),
+				values(parameters, "degrees", Degree::valueOf),
+				values(parameters, "terms", JobController::term));
+		List<Long> after = values(parameters, "after", Long::valueOf);
+		if (after.size() > 1) {
+			throw badRequest(ACCEPTED.get("after"));
+		}
+		return jobRepository.findRecent(filter, after.isEmpty() ? null : after.getFirst());
 	}
 
 	@ExceptionHandler
@@ -54,34 +59,25 @@ public class JobController {
 		return exception.getBody();
 	}
 
-	private JobFilter parse(String body) {
-		if (body == null || body.isBlank()) {
-			throw badRequest("A JSON body is required. Send {} for no filters");
-		}
-		JobFilter filter;
+	// Takes both areas=NY&areas=CA and areas=NY,CA.
+	private static <T> List<T> values(MultiValueMap<String, String> parameters, String name,
+			Function<String, T> parse) {
 		try {
-			filter = filterReader.readValue(body);
-		} catch (StreamReadException exception) {
-			throw badRequest("Malformed JSON");
-		} catch (JacksonException exception) {
-			throw badRequest(describe(exception));
+			return parameters.getOrDefault(name, List.of()).stream()
+					.flatMap(value -> Arrays.stream(value.split(",")))
+					.filter(value -> !value.isEmpty())
+					.map(parse)
+					.toList();
+		} catch (IllegalArgumentException exception) {
+			throw badRequest(ACCEPTED.get(name));
 		}
-		if (filter == null) {
-			throw badRequest("The body must be a JSON object");
-		}
-		if (!filter.terms().stream().allMatch(term -> TERM.matcher(term).matches())) {
-			throw badRequest(ACCEPTED.get("terms"));
-		}
-		return filter;
 	}
 
-	private static String describe(JacksonException exception) {
-		String field = exception.getPath().isEmpty() ? null : exception.getPath().getFirst().getPropertyName();
-		if (field == null) {
-			return "The body must be one JSON object";
+	private static String term(String value) {
+		if (!TERM.matcher(value).matches()) {
+			throw new IllegalArgumentException(value);
 		}
-		return ACCEPTED.getOrDefault(field,
-				"Unknown field \"" + field + "\". Accepted fields: categories, areas, degrees, terms");
+		return value;
 	}
 
 	private static String listOf(String field, Enum<?>[] values) {

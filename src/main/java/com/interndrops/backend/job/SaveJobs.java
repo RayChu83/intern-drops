@@ -9,21 +9,40 @@ import org.springframework.stereotype.Component;
 @Component
 public class SaveJobs {
 
-	private final JobSource jobSource;
+	private final List<JobSource> jobSources;
 	private final JobRepository jobRepository;
 	private final JobQueue jobQueue;
+	private boolean areasRefreshed;
 
-	public SaveJobs(JobSource jobSource, JobRepository jobRepository, JobQueue jobQueue) {
-		this.jobSource = jobSource;
+	public SaveJobs(List<JobSource> jobSources, JobRepository jobRepository, JobQueue jobQueue) {
+		this.jobSources = jobSources;
 		this.jobRepository = jobRepository;
 		this.jobQueue = jobQueue;
 	}
 
 	@Scheduled(fixedDelay = 15, timeUnit = TimeUnit.MINUTES)
 	public void run() {
-		System.out.println("Filled areas for " + jobRepository.fillAreas() + " jobs");
-		jobSource.fetch(jobs -> System.out.println("Saved " + jobRepository.saveNew(jobSource.name(), jobs) + " new jobs"));
+		if (!areasRefreshed) {
+			System.out.println("Updated areas for " + jobRepository.refreshAreas() + " jobs");
+			areasRefreshed = true;
+		}
+		RuntimeException failure = null;
+		for (JobSource source : jobSources) {
+			try {
+				source.fetch(jobs -> System.out.println("Saved " + jobRepository.saveNew(source.name(), jobs) + " new jobs"));
+			} catch (RuntimeException e) {
+				if (failure == null) {
+					failure = e;
+				} else {
+					failure.addSuppressed(e);
+				}
+			}
+		}
 		queueJobs();
+		// Thrown last, so that one broken source does not hold back jobs from the others.
+		if (failure != null) {
+			throw failure;
+		}
 	}
 
 	private void queueJobs() {

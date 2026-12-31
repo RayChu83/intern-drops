@@ -5,9 +5,16 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.sql.Types;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -31,21 +38,30 @@ public class JobRepository {
 
 	private static final String MARK_QUEUED = "UPDATE jobs SET queued_at = now() WHERE id = ?";
 
-	private static final String FILL_DEGREES = "UPDATE jobs SET degrees = ? WHERE apply_url = ? AND degrees = '{}'";
+	private static final String SELECT_SAVED = """
+			SELECT id, apply_url, source, open, locations, areas, degrees FROM jobs WHERE apply_url = ANY (?)
+			""";
 
-	private static final String SELECT_WITHOUT_AREAS = "SELECT id, locations FROM jobs WHERE areas IS NULL";
+	private static final String UPDATE_SAVED = """
+			UPDATE jobs SET open = ?, locations = ?, areas = ?, degrees = ? WHERE id = ?
+			""";
 
-	private static final String FILL_AREAS = "UPDATE jobs SET areas = ? WHERE id = ?";
+	private static final String SELECT_AREAS = "SELECT id, locations, areas FROM jobs";
+
+	private static final String UPDATE_AREAS = "UPDATE jobs SET areas = ? WHERE id = ?";
 
 	// A job that does not state a field passes the filter on it.
 	private static final String SELECT_RECENT = """
 			SELECT id, apply_url, company, title, category, locations, areas, degrees, terms, posted_at
 			FROM jobs
-			WHERE (cardinality(?::text[]) = 0 OR category IS NULL OR category = 'OTHER' OR category = ANY (?::text[]))
+			WHERE open
+				AND (cardinality(?::text[]) = 0 OR category IS NULL OR category = 'OTHER' OR category = ANY (?::text[]))
 				AND (cardinality(?::text[]) = 0 OR areas IS NULL OR areas = '{}' OR areas && ?::text[])
 				AND (cardinality(?::text[]) = 0 OR degrees = '{}' OR degrees && ?::text[])
 				AND (cardinality(?::text[]) = 0 OR terms <@ '{N/A}' OR terms && ?::text[])
-			ORDER BY posted_at DESC NULLS LAST, id DESC
+				AND (?::bigint IS NULL OR (coalesce(posted_at, '-infinity'), id)
+					< (SELECT coalesce(posted_at, '-infinity'), id FROM jobs WHERE id = ?))
+			ORDER BY coalesce(posted_at, '-infinity') DESC, id DESC
 			LIMIT 25
 			""";
 
@@ -55,50 +71,62 @@ public class JobRepository {
 		this.jdbcTemplate = jdbcTemplate;
 	}
 
+	// Returns how many jobs were new.
 	@Transactional
 	public int saveNew(String source, List<Job> jobs) {
 		boolean firstFetch = jdbcTemplate.update(ADD_SOURCE, source) == 1;
-		List<Job> open = jobs.stream().filter(Job::open).toList();
-		int[][] counts = jdbcTemplate.batchUpdate(INSERT, open, 500, (statement, job) -> {
-			statement.setString(1, ApplyUrls.stripTracking(job.applyUrl()));
-			statement.setString(2, job.company());
-			statement.setString(3, job.title());
-			statement.setString(4, job.category().name());
-			statement.setArray(5, textArray(statement.getConnection(), job.locations()));
-			statement.setString(6, job.sponsorship());
-			statement.setArray(7, textArray(statement.getConnection(), job.terms()));
-			statement.setTimestamp(8, Timestamp.from(job.postedAt()));
-			statement.setString(9, source);
-			statement.setArray(10, textArray(statement.getConnection(), Areas.of(job.locations())));
-			statement.setArray(11, textArray(statement.getConnection(), job.degrees()));
+		// Two listings can share a link. An open one speaks for it.
+		Map<String, Job> listings = jobs.stream().collect(Collectors.toMap(
+				job -> ApplyUrls.stripTracking(job.applyUrl()),
+				job -> job,
+				(first, second) -> first.open() ? first : second,
+				LinkedHashMap::new));
+		Map<String, SavedJob> saved = findSaved(listings.keySet());
+		List<Map.Entry<String, Job>> added = listings.entrySet().stream()
+				.filter(listing -> listing.getValue().open() && !saved.containsKey(listing.getKey()))
+				.toList();
+		insert(source, added);
+		List<SavedJob> changed = new ArrayList<>();
+		saved.forEach((applyUrl, job) -> {
+			SavedJob updated = job.updatedBy(source, listings.get(applyUrl));
+			if (!updated.equals(job)) {
+				changed.add(updated);
+			}
 		});
-		List<Job> withDegrees = jobs.stream().filter(job -> !job.degrees().isEmpty()).toList();
-		jdbcTemplate.batchUpdate(FILL_DEGREES, withDegrees, 500, (statement, job) -> {
-			statement.setArray(1, textArray(statement.getConnection(), job.degrees()));
-			statement.setString(2, ApplyUrls.stripTracking(job.applyUrl()));
-		});
+		update(changed);
 		if (firstFetch) {
 			jdbcTemplate.update(MARK_SOURCE_QUEUED, source);
 		}
-		return Arrays.stream(counts).flatMapToInt(Arrays::stream).sum();
+		return added.size();
 	}
 
-	public int fillAreas() {
-		List<Object[]> updates = jdbcTemplate.query(SELECT_WITHOUT_AREAS, (row, index) -> new Object[] {
-				Areas.of(strings(row, "locations")).stream().map(Area::name).toArray(String[]::new),
-				row.getLong("id") });
-		jdbcTemplate.batchUpdate(FILL_AREAS, updates);
+	// Reads every job's locations again, so that a change to the rules in Areas reaches jobs saved earlier.
+	@Transactional
+	public int refreshAreas() {
+		List<Object[]> updates = new ArrayList<>();
+		jdbcTemplate.query(SELECT_AREAS, row -> {
+			Areas.Reading reading = Areas.read(strings(row, "locations"));
+			List<String> areas = names(reading.areas());
+			if (row.getArray("areas") == null || !areas.equals(strings(row, "areas"))) {
+				logUnreadable(reading);
+				updates.add(new Object[] { areas.toArray(String[]::new), row.getLong("id") });
+			}
+		});
+		jdbcTemplate.batchUpdate(UPDATE_AREAS, updates);
 		return updates.size();
 	}
 
-	public List<JobView> findRecent(JobFilter filter) {
+	public List<JobView> findRecent(JobFilter filter, Long after) {
 		return jdbcTemplate.query(SELECT_RECENT, statement -> {
 			int parameter = 1;
-			for (List<?> values : List.of(filter.categories(), filter.areas(), filter.degrees(), filter.terms())) {
+			Set<Area> areas = Areas.matching(filter.areas());
+			for (Collection<?> values : List.of(filter.categories(), areas, filter.degrees(), filter.terms())) {
 				Array array = textArray(statement.getConnection(), values);
 				statement.setArray(parameter++, array);
 				statement.setArray(parameter++, array);
 			}
+			statement.setObject(parameter++, after, Types.BIGINT);
+			statement.setObject(parameter, after, Types.BIGINT);
 		}, (row, index) -> {
 			Timestamp postedAt = row.getTimestamp("posted_at");
 			return new JobView(
@@ -123,13 +151,82 @@ public class JobRepository {
 		jdbcTemplate.update(MARK_QUEUED, id);
 	}
 
+	private Map<String, SavedJob> findSaved(Set<String> applyUrls) {
+		Map<String, SavedJob> saved = new HashMap<>();
+		jdbcTemplate.query(SELECT_SAVED,
+				statement -> statement.setArray(1, textArray(statement.getConnection(), applyUrls)),
+				row -> {
+					saved.put(row.getString("apply_url"), new SavedJob(row.getLong("id"), row.getString("source"),
+							row.getBoolean("open"), strings(row, "locations"), strings(row, "areas"),
+							strings(row, "degrees")));
+				});
+		return saved;
+	}
+
+	private void insert(String source, List<Map.Entry<String, Job>> listings) {
+		jdbcTemplate.batchUpdate(INSERT, listings, 500, (statement, listing) -> {
+			Job job = listing.getValue();
+			Areas.Reading reading = Areas.read(job.locations());
+			logUnreadable(reading);
+			statement.setString(1, listing.getKey());
+			statement.setString(2, job.company());
+			statement.setString(3, job.title());
+			statement.setString(4, job.category().name());
+			statement.setArray(5, textArray(statement.getConnection(), job.locations()));
+			statement.setString(6, job.sponsorship());
+			statement.setArray(7, textArray(statement.getConnection(), job.terms()));
+			statement.setTimestamp(8, Timestamp.from(job.postedAt()));
+			statement.setString(9, source);
+			statement.setArray(10, textArray(statement.getConnection(), reading.areas()));
+			statement.setArray(11, textArray(statement.getConnection(), job.degrees()));
+		});
+	}
+
+	private void update(List<SavedJob> jobs) {
+		jdbcTemplate.batchUpdate(UPDATE_SAVED, jobs, 500, (statement, job) -> {
+			statement.setBoolean(1, job.open());
+			statement.setArray(2, textArray(statement.getConnection(), job.locations()));
+			statement.setArray(3, textArray(statement.getConnection(), job.areas()));
+			statement.setArray(4, textArray(statement.getConnection(), job.degrees()));
+			statement.setLong(5, job.id());
+		});
+	}
+
+	private static void logUnreadable(Areas.Reading reading) {
+		reading.unreadable().forEach(location -> System.out.println("Unreadable location: " + location));
+	}
+
 	// Enums are stored by name, which is what their toString returns.
+	private static List<String> names(Collection<?> values) {
+		return values.stream().map(Object::toString).toList();
+	}
+
 	private static Array textArray(Connection connection, Collection<?> values) throws SQLException {
-		return connection.createArrayOf("text", values.stream().map(Object::toString).toArray());
+		return connection.createArrayOf("text", names(values).toArray());
 	}
 
 	private static List<String> strings(ResultSet row, String column) throws SQLException {
 		Array array = row.getArray(column);
 		return array == null ? List.of() : Arrays.asList((String[]) array.getArray());
+	}
+
+	private record SavedJob(long id, String source, boolean open, List<String> locations, List<String> areas,
+			List<String> degrees) {
+
+		// Only the source that saved a job can close or reopen it. Any source can fill in what is missing.
+		SavedJob updatedBy(String listingSource, Job listing) {
+			boolean nowOpen = source.equals(listingSource) ? listing.open() : open;
+			List<String> nowDegrees = degrees.isEmpty() ? names(listing.degrees()) : degrees;
+			List<String> nowLocations = locations;
+			List<String> nowAreas = areas;
+			if (areas.isEmpty() && listing.open()) {
+				Set<Area> readable = Areas.read(listing.locations()).areas();
+				if (!readable.isEmpty()) {
+					nowLocations = listing.locations();
+					nowAreas = names(readable);
+				}
+			}
+			return new SavedJob(id, source, nowOpen, nowLocations, nowAreas, nowDegrees);
+		}
 	}
 }
