@@ -8,6 +8,20 @@ Combination of strict job filters and taste profiles to personalize job recommen
 
 Note. Hold off on Instagram stories as there is no straight forward path on implementation. For now GitHub repositories for jobs can be sufficient.
 
+## Local database
+
+The app uses the Postgres in `compose.yaml` (with pgvector), on `127.0.0.1:5433`. Start it from `back-end/` before the back-end or the worker:
+
+```sh
+docker compose up -d
+```
+
+To run SQL on it:
+
+```sh
+docker compose exec postgres psql -U myuser -d mydatabase
+```
+
 ## GET /jobs
 
 Returns up to 25 open jobs that match your filters, newest first. All parameters are optional.
@@ -73,6 +87,28 @@ The worker takes job ids from the queue and saves a description from each job's 
 | Text of the page | `page_text` |
 | The same two checks after rendering the page in headless Chromium, also used when the download times out or gets a server error | `browser` |
 | Nothing found, so the description is null | `none` |
+
+### Vectors
+
+The worker gives a vector (1,024 numbers that stand for the job's text) to each job that came through the queue. Older jobs get none. It needs [Ollama](https://ollama.com) running with the model:
+
+```sh
+ollama pull qwen3-embedding:0.6b
+```
+
+A loop runs every minute. If Ollama is down, jobs wait and are tried again.
+
+To count the jobs still waiting:
+
+```sql
+SELECT count(*) FROM jobs WHERE embedding_requested_at IS NOT NULL AND embedding IS NULL;
+```
+
+To remake all vectors, for example after changing `worker.embedding.model`, clear them. The running worker makes them again:
+
+```sql
+UPDATE jobs SET embedding = NULL, embedding_model = NULL WHERE embedding IS NOT NULL;
+```
 
 ### Install the browser
 
