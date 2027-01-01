@@ -77,7 +77,7 @@ Degrees for jobs saved earlier are filled in when the back-end next downloads th
 
 ## Old jobs
 
-The back-end evicts jobs, deleting them from the `jobs` table, 30 days after it queued them. It does this when it starts and every 24 hours after that. A job that has not been queued is never evicted.
+The back-end evicts jobs, deleting them from the `jobs` table, 7 days after it queued them. It does this when it starts and every 24 hours after that. A job that has not been queued is never evicted.
 
 The links of evicted jobs stay in the `seen_links` table, so an evicted job is never saved or queued again, even if it is still on the job list or reopens.
 

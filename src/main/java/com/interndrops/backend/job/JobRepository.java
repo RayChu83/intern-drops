@@ -50,7 +50,7 @@ public class JobRepository {
 	// One statement, so that a job is never deleted without its link being remembered.
 	private static final String EVICT = """
 			WITH evicted AS (
-				DELETE FROM jobs WHERE queued_at < now() - interval '30 days' RETURNING apply_url
+				DELETE FROM jobs WHERE queued_at < now() - interval '7 days' RETURNING apply_url
 			), remembered AS (
 				INSERT INTO seen_links (apply_url) SELECT apply_url FROM evicted ON CONFLICT (apply_url) DO NOTHING
 			)

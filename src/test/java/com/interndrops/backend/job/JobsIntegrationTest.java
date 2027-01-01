@@ -304,7 +304,7 @@ class JobsIntegrationTest {
 		fetchAndQueue(listing("start", true, "NYC", ""));
 		fetchAndQueue(listing("start", true, "NYC", ""), listing("a", true, "NYC", ""));
 		verify(jobQueue).send(id("a"));
-		queuedDaysAgo("a", 31);
+		queuedDaysAgo("a", 8);
 
 		assertThat(repository.evictOld()).isEqualTo(1);
 		fetchAndQueue(listing("start", true, "NYC", ""), listing("a", true, "NYC", ""));
@@ -314,15 +314,15 @@ class JobsIntegrationTest {
 	}
 
 	@Test
-	void evictsOnlyJobsQueuedOver30DaysAgoAndRemembersTheirLinks() {
+	void evictsOnlyJobsQueuedOver7DaysAgoAndRemembersTheirLinks() {
 		repository.saveNew(SOURCE, parse(listing("seen", true, "NYC", "")));
 		insert("unseen", null, null, "{}", "{}", 1);
 		insert("recent", null, null, "{}", "{}", 1);
 		insert("unqueued", null, null, "{}", "{}", 1);
 		jdbc.update("UPDATE jobs SET first_seen_at = now() - interval '90 days'");
-		queuedDaysAgo("seen", 31);
-		queuedDaysAgo("unseen", 31);
-		queuedDaysAgo("recent", 29);
+		queuedDaysAgo("seen", 8);
+		queuedDaysAgo("unseen", 8);
+		queuedDaysAgo("recent", 6);
 		jdbc.update("UPDATE jobs SET queued_at = NULL WHERE apply_url = 'unqueued'");
 
 		assertThat(repository.evictOld()).isEqualTo(2);
