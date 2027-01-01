@@ -45,6 +45,11 @@ public class SaveJobs {
 		}
 	}
 
+	@Scheduled(fixedDelay = 24, timeUnit = TimeUnit.HOURS)
+	public void evictOldJobs() {
+		System.out.println("Evicted " + jobRepository.evictOld() + " jobs");
+	}
+
 	private void queueJobs() {
 		List<Long> ids = jobRepository.findUnqueuedIds();
 		for (long id : ids) {

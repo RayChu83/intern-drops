@@ -300,13 +300,37 @@ class JobsIntegrationTest {
 	}
 
 	@Test
-	void neverTreatsARemovedJobAsNew() {
-		List<Job> feed = parse(listing("a", true, "NYC", ""));
-		repository.saveNew(SOURCE, feed);
-		jdbc.update("DELETE FROM jobs");
+	void neverSavesOrQueuesAnEvictedJobAgain() {
+		fetchAndQueue(listing("start", true, "NYC", ""));
+		fetchAndQueue(listing("start", true, "NYC", ""), listing("a", true, "NYC", ""));
+		verify(jobQueue).send(id("a"));
+		queuedDaysAgo("a", 31);
 
-		assertThat(repository.saveNew(SOURCE, feed)).isZero();
-		assertThat(savedUrls()).isEmpty();
+		assertThat(repository.evictOld()).isEqualTo(1);
+		fetchAndQueue(listing("start", true, "NYC", ""), listing("a", true, "NYC", ""));
+
+		assertThat(savedUrls()).containsExactly("start");
+		verify(jobQueue).send(anyLong());
+	}
+
+	@Test
+	void evictsOnlyJobsQueuedOver30DaysAgoAndRemembersTheirLinks() {
+		repository.saveNew(SOURCE, parse(listing("seen", true, "NYC", "")));
+		insert("unseen", null, null, "{}", "{}", 1);
+		insert("recent", null, null, "{}", "{}", 1);
+		insert("unqueued", null, null, "{}", "{}", 1);
+		jdbc.update("UPDATE jobs SET first_seen_at = now() - interval '90 days'");
+		queuedDaysAgo("seen", 31);
+		queuedDaysAgo("unseen", 31);
+		queuedDaysAgo("recent", 29);
+		jdbc.update("UPDATE jobs SET queued_at = NULL WHERE apply_url = 'unqueued'");
+
+		assertThat(repository.evictOld()).isEqualTo(2);
+		assertThat(repository.evictOld()).isZero();
+
+		assertThat(savedUrls()).containsExactlyInAnyOrder("recent", "unqueued");
+		assertThat(jdbc.queryForList("SELECT apply_url FROM seen_links", String.class))
+				.containsExactlyInAnyOrder("seen", "unseen");
 	}
 
 	@Test
@@ -489,6 +513,10 @@ class JobsIntegrationTest {
 
 	private long id(String url) {
 		return jdbc.queryForObject("SELECT id FROM jobs WHERE apply_url = ?", Long.class, url);
+	}
+
+	private void queuedDaysAgo(String url, int days) {
+		jdbc.update("UPDATE jobs SET queued_at = now() - make_interval(days => ?) WHERE apply_url = ?", days, url);
 	}
 
 	private void insert(String url, String category, String areas, String degrees, String terms, Integer postedAt) {

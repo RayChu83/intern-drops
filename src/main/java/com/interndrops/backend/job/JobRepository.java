@@ -47,6 +47,16 @@ public class JobRepository {
 
 	private static final String MARK_SOURCE_QUEUED = "UPDATE jobs SET queued_at = now() WHERE source = ? AND queued_at IS NULL";
 
+	// One statement, so that a job is never deleted without its link being remembered.
+	private static final String EVICT = """
+			WITH evicted AS (
+				DELETE FROM jobs WHERE queued_at < now() - interval '30 days' RETURNING apply_url
+			), remembered AS (
+				INSERT INTO seen_links (apply_url) SELECT apply_url FROM evicted ON CONFLICT (apply_url) DO NOTHING
+			)
+			SELECT count(*) FROM evicted
+			""";
+
 	private static final String SELECT_UNQUEUED = "SELECT id FROM jobs WHERE queued_at IS NULL ORDER BY id";
 
 	private static final String MARK_QUEUED = "UPDATE jobs SET queued_at = now() WHERE id = ?";
@@ -129,6 +139,11 @@ public class JobRepository {
 		});
 		jdbcTemplate.batchUpdate(UPDATE_AREAS, updates);
 		return updates.size();
+	}
+
+	// Returns how many jobs were removed.
+	public int evictOld() {
+		return jdbcTemplate.queryForObject(EVICT, Integer.class);
 	}
 
 	public List<JobView> findRecent(JobFilter filter, Long after) {

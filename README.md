@@ -46,7 +46,7 @@ The rules for matching are:
 - Leave a field out, or send it empty, to not filter on it. `/jobs` alone returns the newest 25 jobs.
 - A job that does not state something still passes that filter. This covers no areas, no degrees, no term (or `N/A`) and the category `OTHER`. A location spelling that is not recognized gives the job no areas, and the degree `Incomplete` counts as no degree.
 - The newest jobs come first. Jobs with no posting date come last.
-- A job leaves the results when the job list marks it closed, and comes back if it reopens. A job that is removed from the list altogether stays.
+- A job leaves the results when the job list marks it closed, and comes back if it reopens. A job that is removed from the list altogether stays. Either way, the job is gone for good once it is [evicted](#old-jobs).
 
 Each job is tagged with what its locations say: `Chicago, IL` is `IL`, `NYC` is `NY`, `San Jose, CA` is `CA`, `United States` is `US` and US remote is `REMOTE`. There are no city or metro tags. `United States` is dropped when the job also lists a US place or US remote. A search also matches wider jobs:
 
@@ -74,6 +74,12 @@ The known cities are in `foreign-cities.tsv`, which covers cities of about 15,00
 The areas come from the rules in `Areas.java`. The back-end logs each location it cannot read when it first saves or retags a job. If a later listing for the same job has a location it can read, that location replaces the unreadable one. When the back-end starts, it reads every saved job's locations again. After you change the rules, restart it with the new code.
 
 Degrees for jobs saved earlier are filled in when the back-end next downloads the job list. It does so on its first run after a restart.
+
+## Old jobs
+
+The back-end evicts jobs, deleting them from the `jobs` table, 30 days after it queued them. It does this when it starts and every 24 hours after that. A job that has not been queued is never evicted.
+
+The links of evicted jobs stay in the `seen_links` table, so an evicted job is never saved or queued again, even if it is still on the job list or reopens.
 
 ## Users
 
@@ -155,7 +161,7 @@ On Linux, use `install --with-deps chromium` to also install the system librarie
 
 ### Re-run old jobs
 
-The worker skips jobs that have `enriched_at` set. A job that keeps failing ends up in the dead-letter queue with `enriched_at` empty and `failed_at` set to its last attempt. To try both the failed jobs and the jobs without a description again:
+The worker skips jobs that have `enriched_at` set. A job that keeps failing ends up in the dead-letter queue with `enriched_at` empty and `failed_at` set to its last attempt. You can only re-run jobs that have not been [evicted](#old-jobs). To try both the failed jobs and the jobs without a description again:
 
 1. Stop any older version of the worker and start this one. It adds the columns used below.
 2. Check how many jobs you are about to re-run:
