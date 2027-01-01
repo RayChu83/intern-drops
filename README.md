@@ -83,27 +83,30 @@ The links of evicted jobs stay in the `seen_links` table, so an evicted job is n
 
 ## Users
 
-There is no sign-in, so the API listens on `127.0.0.1` only. Do not put it online.
+A user can only be created, read or changed by someone who proves they can read its inbox. They get a 6-digit code by email and trade it for a pass that works for 30 minutes. Nothing limits how often codes are requested yet, so the API listens on `127.0.0.1` only. Do not put it online.
 
 | Request | Body | Response |
 | --- | --- | --- |
-| `GET /users?email=` | None | `200` with the user, or `404` |
-| `POST /users` | A user | `201` with the stored user, or `409` if the email is taken |
-| `PATCH /users?email=` | Any of `paused`, `instantAlerts`, `preferences` | `200` with the stored user, or `404` |
+| `POST /email-codes` | `{"email":"a@b.com"}` | `201` with the `id` of the request, `400` if Resend rejects the address, or `502` if the code could not be emailed |
+| `POST /email-codes/{id}/check` | `{"code":"012345"}` | `200` with the `pass` and the stored `user` (`null` for a new email), `400` with `triesLeft` for a wrong code, or `410` if the code no longer works |
+| `POST /users` with the pass | A user | `201` with the stored user, or `409` if the email is taken |
+| `PATCH /users` with the pass | Any of `paused`, `instantAlerts`, `preferences` | `200` with the stored user, or `404` |
 
 ```sh
-curl -X POST http://127.0.0.1:8080/users -H 'Content-Type: application/json' -d '{"email":"a@b.com",
+curl -X POST http://127.0.0.1:8080/users -H "Authorization: Bearer $PASS" -H 'Content-Type: application/json' -d '{
   "preferences":{"categories":["SOFTWARE"],"areas":["NY","REMOTE"],"terms":["Summer 2027"],
   "degrees":["BACHELORS"],"companySizes":["LARGE","MID","EARLY"],"graduationDate":"2028-05"}}'
 ```
 
+- A code works once, for 10 minutes and for 5 tries. Restarting the back-end cancels the codes that are still open, but not the passes. Expired codes and passes are deleted when the back-end starts and every 24 hours after that.
+- The email always comes from the pass. An email in the body or the address is ignored. Without a valid pass the answer is `401`.
+- Emails go out through [Resend](https://resend.com). Put `RESEND_API_KEY=...`, without quotes, in a `.env` file in the folder you start the back-end from. Without it the back-end logs a warning when it starts, and no code can be emailed. Until `resend.from` uses a domain you have verified, Resend only delivers to the inbox of your own Resend account.
 - `categories` needs at least one `/jobs` category other than `OTHER`.
 - `areas`, `terms` and `degrees` take the same values as `/jobs`. An empty list means no filter.
 - `companySizes` takes `LARGE`, `MID` or `EARLY`. It and `instantAlerts` are stored, but nothing uses them yet.
 - All five lists must be present. `graduationDate` is `YYYY-MM` or `null`.
-- `paused` and `instantAlerts` default to `false`. A `PATCH` that sends `preferences` replaces all of it. The email cannot change.
+- `paused` and `instantAlerts` default to `false`. A `PATCH` that sends `preferences` replaces all of it.
 - A bad request gets a `400` whose `field` names the bad input.
-- Write `+` in an email as `%2B` in the address.
 
 ## Scraping worker
 

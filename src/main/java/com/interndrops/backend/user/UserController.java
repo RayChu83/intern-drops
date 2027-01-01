@@ -4,17 +4,17 @@ import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -31,8 +31,7 @@ import tools.jackson.databind.JsonNode;
 @RestController
 public class UserController extends ApiController {
 
-	// ASCII only, so that Java and the database agree on the lowercase form.
-	private static final Pattern EMAIL = Pattern.compile("[!-~&&[^@]]+@[!-~&&[^@]]+\\.[!-~&&[^@]]+");
+	private static final String BEARER = "Bearer ";
 
 	private static final Pattern MONTH = Pattern.compile("[1-9]\\d{3}-(0[1-9]|1[0-2])");
 
@@ -43,23 +42,22 @@ public class UserController extends ApiController {
 	private static final String COMPANY_SIZES = listOf("companySizes", CompanySize.values());
 
 	private final UserRepository userRepository;
+	private final EmailCodeRepository emailCodes;
 
-	public UserController(UserRepository userRepository) {
+	public UserController(UserRepository userRepository, EmailCodeRepository emailCodes) {
 		this.userRepository = userRepository;
-	}
-
-	@GetMapping("/users")
-	public User find(@RequestParam(required = false) String email) {
-		return userRepository.find(email(email)).orElseThrow(UserController::unknown);
+		this.emailCodes = emailCodes;
 	}
 
 	@PostMapping("/users")
 	@ResponseStatus(HttpStatus.CREATED)
-	public User create(@RequestBody JsonNode body) {
+	public User create(
+			@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+			@RequestBody JsonNode body) {
+		String email = email(authorization);
 		requireObject(body, "body");
-		JsonNode email = body.path("email");
 		User user = new User(
-				email(email.isString() ? email.stringValue() : null),
+				email,
 				Boolean.TRUE.equals(flag(body, "paused")),
 				Boolean.TRUE.equals(flag(body, "instantAlerts")),
 				preferences(body.path("preferences")));
@@ -70,8 +68,10 @@ public class UserController extends ApiController {
 	}
 
 	@PatchMapping("/users")
-	public User update(@RequestParam(required = false) String email, @RequestBody JsonNode body) {
-		String address = email(email);
+	public User update(
+			@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+			@RequestBody JsonNode body) {
+		String email = email(authorization);
 		requireObject(body, "body");
 		Boolean paused = flag(body, "paused");
 		Boolean instantAlerts = flag(body, "instantAlerts");
@@ -79,16 +79,16 @@ public class UserController extends ApiController {
 		if (paused == null && instantAlerts == null && preferences == null) {
 			throw badRequest("body", "Send at least one of paused, instantAlerts and preferences");
 		}
-		return userRepository.update(address, paused, instantAlerts, preferences)
+		return userRepository.update(email, paused, instantAlerts, preferences)
 				.orElseThrow(UserController::unknown);
 	}
 
-	private static String email(String value) {
-		String email = value == null ? "" : value.strip().toLowerCase(Locale.ROOT);
-		if (email.length() > 254 || !EMAIL.matcher(email).matches()) {
-			throw badRequest("email", "email must be an address like name@example.com");
-		}
-		return email;
+	// The only source of the email, so that nobody can act on an address they have not proven.
+	private String email(String authorization) {
+		return Optional.ofNullable(authorization)
+				.filter(value -> value.startsWith(BEARER))
+				.flatMap(value -> emailCodes.emailFor(value.substring(BEARER.length())))
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Confirm your email first"));
 	}
 
 	private static Preferences preferences(JsonNode node) {
