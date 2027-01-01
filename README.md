@@ -120,18 +120,27 @@ The worker gives a vector (1,024 numbers that stand for the job's text) to each 
 ollama pull qwen3-embedding:0.6b
 ```
 
-A loop runs every minute. If Ollama is down, jobs wait and are tried again.
+A loop runs every minute. Each run takes up to 100 jobs, newest first. If Ollama is down, jobs wait and are tried again.
+
+If Ollama fails on the text of one job, that job is tried again after 1, 2, 4, and 8 minutes. After the fifth failure the worker gives up on it, unless a new description arrives.
 
 To count the jobs still waiting:
 
 ```sql
-SELECT count(*) FROM jobs WHERE embedding_requested_at IS NOT NULL AND embedding IS NULL;
+SELECT count(*) FROM jobs WHERE embedding_requested_at IS NOT NULL AND embedding IS NULL AND embedding_attempts < 5;
 ```
 
-To remake all vectors, for example after changing `worker.embedding.model`, clear them. The running worker makes them again:
+To list the jobs the worker gave up on:
 
 ```sql
-UPDATE jobs SET embedding = NULL, embedding_model = NULL WHERE embedding IS NOT NULL;
+SELECT id, title, company FROM jobs WHERE embedding_attempts >= 5;
+```
+
+To remake all vectors, for example after changing `worker.embedding.model`, clear them. The running worker makes them again, and also retries the jobs it gave up on:
+
+```sql
+UPDATE jobs SET embedding = NULL, embedding_model = NULL, embedding_attempts = 0, embedding_retry_at = NULL
+WHERE embedding_requested_at IS NOT NULL;
 ```
 
 ### Install the browser

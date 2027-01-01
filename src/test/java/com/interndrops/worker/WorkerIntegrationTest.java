@@ -26,9 +26,12 @@ import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -58,6 +61,7 @@ import tools.jackson.databind.json.JsonMapper;
 @ActiveProfiles("worker")
 @Import(WorkerIntegrationTest.LocalSqs.class)
 @DirtiesContext
+@ExtendWith(OutputCaptureExtension.class)
 class WorkerIntegrationTest {
 
 	@ServiceConnection
@@ -131,6 +135,9 @@ class WorkerIntegrationTest {
 
 	@Autowired
 	SqsClient sqs;
+
+	@Autowired
+	EnrichmentRepository repository;
 
 	@BeforeEach
 	void ollamaWorks() {
@@ -325,20 +332,14 @@ class WorkerIntegrationTest {
 		await(() -> asked("First in line").size() >= 2);
 
 		assertThat(asked("Second in line")).isEmpty();
+		assertThat(attempts(ids.getLast())).isZero();
 		ollama(WorkerIntegrationTest::answerVector);
 		awaitVectorOf(ids.getFirst(), "Second in line\nAcme");
 	}
 
 	@Test
 	void skipsABadJobAndTriesItAgainLater() {
-		ollama((exchange, text) -> {
-			if (text.startsWith("Bad")) {
-				TestSite.answer(exchange, 500, "application/json", "{\"error\":\"bad text\"}");
-			}
-			else {
-				answerVector(exchange, text);
-			}
-		});
+		ollamaFailsOn("Bad");
 		List<Long> ids = insertWaiting("Good behind", "Bad", "Good ahead");
 
 		awaitVectorOf(ids.get(0), "Good behind\nAcme");
@@ -346,7 +347,75 @@ class WorkerIntegrationTest {
 
 		assertThat(embedding(ids.get(1))).containsEntry("embedding", null);
 		ollama(WorkerIntegrationTest::answerVector);
+		makeDue(ids.get(1));
 		awaitVectorOf(ids.get(1), "Bad\nAcme");
+		assertThat(attempts(ids.get(1))).isZero();
+	}
+
+	@Test
+	void waitsLongerAfterEachFailureAndGivesUpAfterTheFifth(CapturedOutput output) {
+		ollamaFailsOn("Hopeless");
+		long id = insertWaiting("Hopeless").getFirst();
+
+		List<Integer> waits = new ArrayList<>();
+		for (int i = 1; i <= 4; i++) {
+			int failures = i;
+			await(() -> attempts(id) == failures);
+			waits.add(minutesToRetry(id));
+			assertThat(output).doesNotContain("Gave up on a vector for job " + id);
+			makeDue(id);
+		}
+		await(() -> output.getOut().contains("Gave up on a vector for job " + id));
+		makeNewest(id);
+		// The loop goes newest first, so it would reach the hopeless job before this one.
+		awaitVectorOf(insertWaiting("After hopeless").getFirst(), "After hopeless\nAcme");
+
+		assertThat(waits).containsExactly(1, 2, 4, 8);
+		assertThat(asked("Hopeless")).hasSize(5);
+		assertThat(attempts(id)).isEqualTo(5);
+		assertThat(minutesToRetry(id)).isNull();
+	}
+
+	@Test
+	void takesTheNewestHundredJobsPerRun() {
+		ollama(WorkerIntegrationTest::answerBusy);
+		List<Long> ids = insertWaiting(titles("Crowd", 101));
+
+		List<Long> batch = repository.findWithoutEmbedding().stream().map(EnrichmentRepository.JobText::id).toList();
+
+		assertThat(batch).containsExactlyElementsOf(ids.subList(1, 101).reversed());
+		ollama(WorkerIntegrationTest::answerVector);
+		ids.forEach(id -> await(() -> vectorLength(id) != null));
+	}
+
+	@Test
+	void jobsThatAreNotDueOrGivenUpDoNotBlockOthers() {
+		jdbc.update("""
+				INSERT INTO jobs (apply_url, company, title, source, posted_at, embedding_requested_at,
+					embedding_attempts, embedding_retry_at)
+				SELECT 'blocker' || i, 'Acme', 'Blocker', 'test', now(), now(),
+					CASE WHEN i <= 100 THEN 1 ELSE 5 END, CASE WHEN i <= 100 THEN now() + interval '1 hour' END
+				FROM generate_series(1, 200) i
+				""");
+
+		awaitVectorOf(insertWaiting("Behind blockers").getFirst(), "Behind blockers\nAcme");
+
+		assertThat(asked("Blocker")).isEmpty();
+	}
+
+	@Test
+	void aNewDescriptionGivesAFailedJobAFreshStart() {
+		long id = insert(site.page("/fresh", SavedPages.html("jsonld")), "Fresh");
+		jdbc.update("""
+				UPDATE jobs SET embedding_requested_at = now(), embedding_attempts = 5,
+					embedding_retry_at = now() + interval '1 hour' WHERE id = ?
+				""", id);
+
+		send(id);
+		awaitEmptyQueue();
+		await(() -> vectorLength(id) != null);
+
+		assertThat(asked("Fresh")).singleElement().asString().contains("Telemetry team");
 	}
 
 	@Test
@@ -425,6 +494,21 @@ class WorkerIntegrationTest {
 		TestSite.answer(exchange, 503, "application/json", "{\"error\":\"busy\"}");
 	}
 
+	private static void ollamaFailsOn(String title) {
+		ollama((exchange, text) -> {
+			if (text.startsWith(title + "\n")) {
+				TestSite.answer(exchange, 500, "application/json", "{\"error\":\"bad text\"}");
+			}
+			else {
+				answerVector(exchange, text);
+			}
+		});
+	}
+
+	private static String[] titles(String prefix, int count) {
+		return IntStream.range(0, count).mapToObj(i -> prefix + " " + i).toArray(String[]::new);
+	}
+
 	private static List<String> asked(String title) {
 		return asked.stream().filter(text -> text.startsWith(title + "\n")).toList();
 	}
@@ -439,6 +523,22 @@ class WorkerIntegrationTest {
 
 	private void makeNewest(long id) {
 		jdbc.update("UPDATE jobs SET posted_at = now() WHERE id = ?", id);
+	}
+
+	private void makeDue(long id) {
+		await(() -> minutesToRetry(id) != null);
+		jdbc.update("UPDATE jobs SET embedding_retry_at = now() WHERE id = ?", id);
+	}
+
+	private int attempts(long id) {
+		return jdbc.queryForObject("SELECT embedding_attempts FROM jobs WHERE id = ?", Integer.class, id);
+	}
+
+	/** Rounded up, or null without a retry time. */
+	private Integer minutesToRetry(long id) {
+		return jdbc.queryForObject("""
+				SELECT ceil(extract(epoch FROM embedding_retry_at - now()) / 60)::int FROM jobs WHERE id = ?
+				""", Integer.class, id);
 	}
 
 	private Map<String, Object> embedding(long id) {

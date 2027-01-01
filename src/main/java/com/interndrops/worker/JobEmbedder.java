@@ -32,9 +32,16 @@ public class JobEmbedder {
 						saved++;
 					}
 				}
-				case Embedder.TextFailed(String reason) -> log.warn("Job {} got no vector: {}", job.id(), reason);
+				case Embedder.TextFailed(String reason) -> {
+					if (repository.markEmbeddingFailed(job)) {
+						log.error("Gave up on a vector for job {}: {}", job.id(), reason);
+					}
+					else {
+						log.warn("Job {} got no vector: {}", job.id(), reason);
+					}
+				}
 				case Embedder.Unavailable(String reason) -> {
-					log.warn("{} jobs wait for a vector: {}", waiting.size() - saved, reason);
+					log.warn("No more vectors until the next run: {}", reason);
 					return;
 				}
 			}
