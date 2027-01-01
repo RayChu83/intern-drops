@@ -10,9 +10,6 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ProblemDetail;
-import org.springframework.http.converter.HttpMessageNotReadableException;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -86,11 +83,6 @@ public class UserController extends ApiController {
 				.orElseThrow(UserController::unknown);
 	}
 
-	@ExceptionHandler
-	ProblemDetail unreadable(HttpMessageNotReadableException exception) {
-		return badRequest("body", "The body must be JSON").getBody();
-	}
-
 	private static String email(String value) {
 		String email = value == null ? "" : value.strip().toLowerCase(Locale.ROOT);
 		if (email.length() > 254 || !EMAIL.matcher(email).matches()) {
@@ -154,18 +146,6 @@ public class UserController extends ApiController {
 			throw badRequest(field, field + " must be true or false");
 		}
 		return node.booleanValue();
-	}
-
-	private static void requireObject(JsonNode node, String field) {
-		if (!node.isObject()) {
-			throw badRequest(field, field + " must be a JSON object");
-		}
-	}
-
-	private static ResponseStatusException badRequest(String field, String detail) {
-		ResponseStatusException exception = badRequest(detail);
-		exception.getBody().setProperty("field", field);
-		return exception;
 	}
 
 	private static ResponseStatusException unknown() {
