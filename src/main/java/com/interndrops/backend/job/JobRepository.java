@@ -105,10 +105,9 @@ public class JobRepository {
 				(first, second) -> first.open() ? first : second,
 				LinkedHashMap::new));
 		Map<String, SavedJob> saved = findSaved(listings.keySet());
-		Set<String> unseen = remember(listings);
+		Set<String> unseen = remember(listings, saved.keySet());
 		List<Map.Entry<String, Job>> added = listings.entrySet().stream()
-				.filter(listing -> listing.getValue().open() && unseen.contains(listing.getKey())
-						&& !saved.containsKey(listing.getKey()))
+				.filter(listing -> listing.getValue().open() && unseen.contains(listing.getKey()))
 				.toList();
 		insert(source, added);
 		List<SavedJob> changed = new ArrayList<>();
@@ -194,10 +193,11 @@ public class JobRepository {
 	}
 
 	// Returns the links that were not seen before. A recently closed link is not remembered, so that it is still new
-	// if it opens.
-	private Set<String> remember(Map<String, Job> listings) {
+	// if it opens. The links of saved jobs were remembered when they were added.
+	private Set<String> remember(Map<String, Job> listings, Set<String> savedLinks) {
 		Instant cutoff = Instant.now().minus(MAX_CLOSED_AGE);
 		List<String> links = listings.entrySet().stream()
+				.filter(listing -> !savedLinks.contains(listing.getKey()))
 				.filter(listing -> listing.getValue().open() || listing.getValue().postedAt().isBefore(cutoff))
 				.map(Map.Entry::getKey)
 				.toList();
