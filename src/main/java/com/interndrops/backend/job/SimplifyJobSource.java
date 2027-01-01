@@ -2,6 +2,7 @@ package com.interndrops.backend.job;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -13,7 +14,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
-import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @Component
@@ -22,6 +23,8 @@ public class SimplifyJobSource implements JobSource {
 	private static final String SOURCE = "SimplifyJobs/Summer2027-Internships";
 	private static final String URL =
 			"https://raw.githubusercontent.com/" + SOURCE + "/dev/.github/scripts/listings.json";
+
+	private static final int MAX_LOGGED_BAD_ENTRIES = 10;
 
 	private static final Logger log = LoggerFactory.getLogger(SimplifyJobSource.class);
 
@@ -64,10 +67,50 @@ public class SimplifyJobSource implements JobSource {
 
 	// Closed listings are kept so that jobs saved earlier can be closed and learn their degrees.
 	List<Job> parse(String json) {
-		return jsonMapper.readValue(json, new TypeReference<List<Listing>>() {
-		}).stream()
-				.map(SimplifyJobSource::toJob)
-				.toList();
+		JsonNode entries = jsonMapper.readTree(json);
+		if (!entries.isArray()) {
+			throw new IllegalStateException(SOURCE + " listings are not a JSON array");
+		}
+		List<Job> jobs = new ArrayList<>();
+		int skipped = 0;
+		for (JsonNode entry : entries) {
+			try {
+				jobs.add(toJob(toListing(entry)));
+			}
+			catch (RuntimeException e) {
+				if (++skipped <= MAX_LOGGED_BAD_ENTRIES) {
+					log.warn("Skipped a bad entry from {} with url {}, company_name {}, title {}: {}", SOURCE,
+							entry.path("url"), entry.path("company_name"), entry.path("title"), e.getMessage());
+				}
+			}
+		}
+		if (skipped > 0) {
+			log.warn("Skipped {} of {} entries from {}", skipped, entries.size(), SOURCE);
+			// Every entry failing suggests a new format. Throwing keeps the ETag unsaved, so the next check retries.
+			if (jobs.isEmpty()) {
+				throw new IllegalStateException("Every entry from " + SOURCE + " is bad");
+			}
+		}
+		return jobs;
+	}
+
+	private Listing toListing(JsonNode entry) {
+		for (String field : List.of("url", "company_name", "title")) {
+			JsonNode value = entry.path(field);
+			require(value.isString() && !value.stringValue().isBlank(), field);
+		}
+		for (String field : List.of("locations", "terms")) {
+			JsonNode value = entry.path(field);
+			require(value.isArray() && value.valueStream().allMatch(JsonNode::isString), field);
+		}
+		require(entry.path("date_posted").isIntegralNumber(), "date_posted");
+		return jsonMapper.treeToValue(entry, Listing.class);
+	}
+
+	private static void require(boolean valid, String field) {
+		if (!valid) {
+			throw new IllegalArgumentException("missing or invalid " + field);
+		}
 	}
 
 	private static Job toJob(Listing listing) {
