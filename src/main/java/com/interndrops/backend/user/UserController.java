@@ -26,12 +26,13 @@ import com.interndrops.backend.job.Area;
 import com.interndrops.backend.job.Category;
 import com.interndrops.backend.job.Degree;
 import com.interndrops.backend.job.JobController;
+import com.interndrops.backend.web.ApiController;
 
 import tools.jackson.databind.JsonNode;
 
 // Bodies are read as JsonNode so that every bad value can be reported under its own field name.
 @RestController
-public class UserController {
+public class UserController extends ApiController {
 
 	// ASCII only, so that Java and the database agree on the lowercase form.
 	private static final Pattern EMAIL = Pattern.compile("[!-~&&[^@]]+@[!-~&&[^@]]+\\.[!-~&&[^@]]+");
@@ -42,8 +43,7 @@ public class UserController {
 			+ Arrays.stream(Category.values()).filter(category -> category != Category.OTHER)
 					.map(Category::name).collect(Collectors.joining(", "));
 
-	private static final String COMPANY_SIZES = "companySizes must be a list of: "
-			+ Arrays.stream(CompanySize.values()).map(CompanySize::name).collect(Collectors.joining(", "));
+	private static final String COMPANY_SIZES = listOf("companySizes", CompanySize.values());
 
 	private final UserRepository userRepository;
 
@@ -84,11 +84,6 @@ public class UserController {
 		}
 		return userRepository.update(address, paused, instantAlerts, preferences)
 				.orElseThrow(UserController::unknown);
-	}
-
-	@ExceptionHandler
-	ProblemDetail invalid(ResponseStatusException exception) {
-		return exception.getBody();
 	}
 
 	@ExceptionHandler
@@ -168,7 +163,7 @@ public class UserController {
 	}
 
 	private static ResponseStatusException badRequest(String field, String detail) {
-		ResponseStatusException exception = new ResponseStatusException(HttpStatus.BAD_REQUEST, detail);
+		ResponseStatusException exception = badRequest(detail);
 		exception.getBody().setProperty("field", field);
 		return exception;
 	}
