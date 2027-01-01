@@ -75,6 +75,30 @@ The areas come from the rules in `Areas.java`. The back-end logs each location i
 
 Degrees for jobs saved earlier are filled in when the back-end next downloads the job list. It does so on its first run after a restart.
 
+## Users
+
+There is no sign-in, so the API listens on `127.0.0.1` only. Do not put it online.
+
+| Request | Body | Response |
+| --- | --- | --- |
+| `GET /users?email=` | None | `200` with the user, or `404` |
+| `POST /users` | A user | `201` with the stored user, or `409` if the email is taken |
+| `PATCH /users?email=` | Any of `paused`, `instantAlerts`, `preferences` | `200` with the stored user, or `404` |
+
+```sh
+curl -X POST http://127.0.0.1:8080/users -H 'Content-Type: application/json' -d '{"email":"a@b.com",
+  "preferences":{"categories":["SOFTWARE"],"areas":["NY","REMOTE"],"terms":["Summer 2027"],
+  "degrees":["BACHELORS"],"companySizes":["LARGE","MID","EARLY"],"graduationDate":"2028-05"}}'
+```
+
+- `categories` needs at least one `/jobs` category other than `OTHER`.
+- `areas`, `terms` and `degrees` take the same values as `/jobs`. An empty list means no filter.
+- `companySizes` takes `LARGE`, `MID` or `EARLY`. It and `instantAlerts` are stored, but nothing uses them yet.
+- All five lists must be present. `graduationDate` is `YYYY-MM` or `null`.
+- `paused` and `instantAlerts` default to `false`. A `PATCH` that sends `preferences` replaces all of it. The email cannot change.
+- A bad request gets a `400` whose `field` names the bad input.
+- Write `+` in an email as `%2B` in the address.
+
 ## Scraping worker
 
 The worker takes job ids from the queue and saves a description from each job's `apply_url`. It tries these steps in order and stops at the first one that finds a description. The `description_source` column says which one did.

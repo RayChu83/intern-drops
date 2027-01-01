@@ -73,11 +73,16 @@ public class JobController {
 		}
 	}
 
-	private static String term(String value) {
+	public static String term(String value) {
 		if (!TERM.matcher(value).matches()) {
 			throw new IllegalArgumentException(value);
 		}
 		return value;
+	}
+
+	// What /jobs tells a caller who sends a bad value, so that other endpoints say the same.
+	public static String accepted(String parameter) {
+		return ACCEPTED.get(parameter);
 	}
 
 	private static String listOf(String field, Enum<?>[] values) {

@@ -201,11 +201,11 @@ public class JobRepository {
 		return values.stream().map(Object::toString).toList();
 	}
 
-	private static Array textArray(Connection connection, Collection<?> values) throws SQLException {
+	public static Array textArray(Connection connection, Collection<?> values) throws SQLException {
 		return connection.createArrayOf("text", names(values).toArray());
 	}
 
-	private static List<String> strings(ResultSet row, String column) throws SQLException {
+	public static List<String> strings(ResultSet row, String column) throws SQLException {
 		Array array = row.getArray(column);
 		return array == null ? List.of() : Arrays.asList((String[]) array.getArray());
 	}
