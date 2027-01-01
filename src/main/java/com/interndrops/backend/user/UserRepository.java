@@ -1,7 +1,7 @@
 package com.interndrops.backend.user;
 
-import static com.interndrops.backend.job.JobRepository.strings;
-import static com.interndrops.backend.job.JobRepository.textArray;
+import static com.interndrops.backend.sql.TextArrays.strings;
+import static com.interndrops.backend.sql.TextArrays.textArray;
 
 import java.sql.Array;
 import java.sql.Connection;
