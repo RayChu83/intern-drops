@@ -2,6 +2,9 @@ package com.interndrops.backend.job;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.io.IOException;
@@ -10,6 +13,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -83,6 +87,7 @@ class JobsIntegrationTest {
 	void empty() {
 		jdbc.update("DELETE FROM jobs");
 		jdbc.update("DELETE FROM sources");
+		jdbc.update("DELETE FROM seen_links");
 	}
 
 	@Test
@@ -275,6 +280,67 @@ class JobsIntegrationTest {
 	}
 
 	@Test
+	void queuesNothingOnTheFirstFetch() {
+		fetchAndQueue(listing("a", true, "NYC", ""), listing("b", true, "NYC", ""));
+
+		assertThat(savedUrls()).containsExactlyInAnyOrder("a", "b");
+		verifyNoInteractions(jobQueue);
+	}
+
+	@Test
+	void savesAndQueuesANewOpenLinkOnce() {
+		fetchAndQueue(listing("old", true, "NYC", ""));
+
+		fetchAndQueue(listing("old", true, "NYC", ""), listing("new", true, "NYC", ""));
+		fetchAndQueue(listing("old", true, "NYC", ""), listing("new?utm_source=x", true, "NYC", ""));
+
+		assertThat(savedUrls()).containsExactlyInAnyOrder("old", "new");
+		verify(jobQueue).send(anyLong());
+		verify(jobQueue).send(id("new"));
+	}
+
+	@Test
+	void neverTreatsARemovedJobAsNew() {
+		List<Job> feed = parse(listing("a", true, "NYC", ""));
+		repository.saveNew(SOURCE, feed);
+		jdbc.update("DELETE FROM jobs");
+
+		assertThat(repository.saveNew(SOURCE, feed)).isZero();
+		assertThat(savedUrls()).isEmpty();
+	}
+
+	@Test
+	void alertsOnAnOpenedLinkOnlyIfItWasPostedRecentlyWhenSeenClosed() {
+		Instant now = Instant.now();
+		Instant old = now.minus(Duration.ofDays(31));
+		Instant recent = now.minus(Duration.ofDays(29));
+		fetchAndQueue(listing("start", true, "NYC", ""));
+
+		fetchAndQueue(listing("old", false, old), listing("recent", false, recent));
+		fetchAndQueue(listing("old", true, old), listing("recent", true, recent));
+
+		assertThat(savedUrls()).containsExactlyInAnyOrder("start", "recent");
+		verify(jobQueue).send(anyLong());
+		verify(jobQueue).send(id("recent"));
+	}
+
+	@Test
+	void remembersTheLinksOfJobsSavedBeforeSeenLinks() {
+		Flyway before = Flyway.configure().configuration(flyway.getConfiguration()).cleanDisabled(false)
+				.target("12").load();
+		before.clean();
+		before.migrate();
+		insert("open", null, null, "{}", "{}", 1);
+		insert("closed", null, null, "{}", "{}", 1);
+		jdbc.update("UPDATE jobs SET open = false WHERE apply_url = 'closed'");
+
+		flyway.migrate();
+
+		assertThat(jdbc.queryForList("SELECT apply_url FROM seen_links", String.class))
+				.containsExactlyInAnyOrder("open", "closed");
+	}
+
+	@Test
 	void treatsAnIncompleteDegreeAsUnstated() throws Exception {
 		repository.saveNew(SOURCE, parse(
 				listing("unknown", true, "NYC", "\"Incomplete\""),
@@ -389,11 +455,40 @@ class JobsIntegrationTest {
 		return new SimplifyJobSource(jsonMapper).parse("[" + String.join(",", listings) + "]");
 	}
 
+	private static String listing(String url, boolean active, Instant postedAt) {
+		return listing(url, active, "NYC", "")
+				.replace("\"date_posted\":1,", "\"date_posted\":" + postedAt.getEpochSecond() + ",");
+	}
+
 	private static String listing(String url, boolean active, String location, String degrees) {
 		return """
 				{"url":"%s","company_name":"c","title":"t","category":"Software","locations":["%s"],
 				"sponsorship":"Other","terms":["Summer 2027"],"degrees":[%s],"date_posted":1,
 				"active":%s,"is_visible":true}""".formatted(url, location, degrees, active);
+	}
+
+	// One scheduled run: saves the listings, then queues what is waiting.
+	private void fetchAndQueue(String... listings) {
+		JobSource source = new JobSource() {
+			@Override
+			public String name() {
+				return SOURCE;
+			}
+
+			@Override
+			public void fetch(Consumer<List<Job>> save) {
+				save.accept(parse(listings));
+			}
+		};
+		new SaveJobs(List.of(source), repository, jobQueue).run();
+	}
+
+	private List<String> savedUrls() {
+		return jdbc.queryForList("SELECT apply_url FROM jobs", String.class);
+	}
+
+	private long id(String url) {
+		return jdbc.queryForObject("SELECT id FROM jobs WHERE apply_url = ?", Long.class, url);
 	}
 
 	private void insert(String url, String category, String areas, String degrees, String terms, Integer postedAt) {

@@ -8,9 +8,12 @@ import java.sql.Array;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +33,15 @@ public class JobRepository {
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (apply_url) DO NOTHING
 			""";
+
+	private static final String REMEMBER_LINKS = """
+			INSERT INTO seen_links (apply_url)
+			SELECT unnest(?::text[])
+			ON CONFLICT (apply_url) DO NOTHING
+			RETURNING apply_url
+			""";
+
+	private static final Duration MAX_CLOSED_AGE = Duration.ofDays(30);
 
 	private static final String ADD_SOURCE = "INSERT INTO sources (source) VALUES (?) ON CONFLICT (source) DO NOTHING";
 
@@ -83,8 +95,10 @@ public class JobRepository {
 				(first, second) -> first.open() ? first : second,
 				LinkedHashMap::new));
 		Map<String, SavedJob> saved = findSaved(listings.keySet());
+		Set<String> unseen = remember(listings);
 		List<Map.Entry<String, Job>> added = listings.entrySet().stream()
-				.filter(listing -> listing.getValue().open() && !saved.containsKey(listing.getKey()))
+				.filter(listing -> listing.getValue().open() && unseen.contains(listing.getKey())
+						&& !saved.containsKey(listing.getKey()))
 				.toList();
 		insert(source, added);
 		List<SavedJob> changed = new ArrayList<>();
@@ -162,6 +176,19 @@ public class JobRepository {
 							strings(row, "degrees")));
 				});
 		return saved;
+	}
+
+	// Returns the links that were not seen before. A recently closed link is not remembered, so that it is still new
+	// if it opens.
+	private Set<String> remember(Map<String, Job> listings) {
+		Instant cutoff = Instant.now().minus(MAX_CLOSED_AGE);
+		List<String> links = listings.entrySet().stream()
+				.filter(listing -> listing.getValue().open() || listing.getValue().postedAt().isBefore(cutoff))
+				.map(Map.Entry::getKey)
+				.toList();
+		return new HashSet<>(jdbcTemplate.query(REMEMBER_LINKS,
+				statement -> statement.setArray(1, textArray(statement.getConnection(), links)),
+				(row, index) -> row.getString("apply_url")));
 	}
 
 	private void insert(String source, List<Map.Entry<String, Job>> listings) {
